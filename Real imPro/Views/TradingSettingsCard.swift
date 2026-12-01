@@ -52,7 +52,7 @@ struct TradingSettingsCard: View {
 
     /// Use Grammar 可选文法（顺序与 Grammar 组一致：3 基础 + 大师）。
     /// internal：ContentView 的 Trading grammarFile 联动反查复用同一份列表，避免重复维护。
-    static let grammarAlgos: [ContentView.ImproAlgorithmType] = [
+    static let grammarAlgos: [ImproAlgorithmType] = [
         .chordExercise, .colorTone, .Lick,
         .LeeMorgan, .charlieParker, .billEvans, .joePass,
         .johnColtrane, .milesDavis, .cannonballAdderley, .chetBaker, .redGarland,
@@ -256,7 +256,7 @@ struct TradingSettingsCard: View {
                 .font(.system(size: 14, weight: .medium))
             Spacer(minLength: 0)
             Menu {
-                ForEach(ContentView.ImproAlgorithmType.groupedOptions(Self.grammarAlgos)) { group in
+                ForEach(ImproAlgorithmType.groupedOptions(Self.grammarAlgos)) { group in
                     if group.displayName == nil {
                         ForEach(group.items, id: \.self) { algo in
                             Button {
@@ -334,7 +334,7 @@ struct TradingSettingsCard: View {
     }
 
     // MARK: Model 下拉（Passive + DL 时可点；Combination / Great Moments）
-    private static let modelAlgos: [ContentView.ImproAlgorithmType] = [.combination, .greatMoments]
+    private static let modelAlgos: [ImproAlgorithmType] = [.combination, .greatMoments]
 
     private var modelMenu: some View {
         HStack {
@@ -371,7 +371,7 @@ struct TradingSettingsCard: View {
         .frame(height: 36)
     }
 
-    private var currentModelAlgo: ContentView.ImproAlgorithmType {
+    private var currentModelAlgo: ImproAlgorithmType {
         coordinator.passiveLSTMModel == "GreatMoments" ? .greatMoments : .combination
     }
 

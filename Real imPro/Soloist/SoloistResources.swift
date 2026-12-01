@@ -17,7 +17,7 @@ import Foundation
 // MARK: - 算法 → 语料
 
 /// ImproAlgorithmType 是 ContentView 的嵌套类型，这里起别名保持签名简洁
-typealias SoloistAlgorithm = ContentView.ImproAlgorithmType
+typealias SoloistAlgorithm = ImproAlgorithmType
 
 enum SoloistCorpusCatalog {
 

@@ -3,6 +3,7 @@
 // Toolbar
 "未选择歌曲" = "No Song Selected";
 "调号" = "Key";
+"重复" = "Repeat";
 
 // Empty state
 "请从左侧选择一首歌曲" = "Select a song from the left";

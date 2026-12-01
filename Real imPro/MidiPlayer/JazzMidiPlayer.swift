@@ -55,7 +55,14 @@ class JazzMidiPlayer {
     private var _currentBPM: Double = 120.0
 
     var onNotePlay: ((String) -> Void)?
-    
+
+    // [专题35] 可注入随机源：生产默认 SystemRNG（听感与历史逐字一致），对拍/耳验可注入 SeededRNG。
+    private var rng: SwingRNG = SystemRNG()
+#if DEBUG
+    func _injectRNG(_ source: SwingRNG) { rng = source }
+    func _resetRNG() { rng = SystemRNG() }
+#endif
+
     init() {
         configureAudioSession()   // 先配好音频会话类别与中断/路由监听，再启动引擎
         setupAudioEngine()
@@ -576,13 +583,13 @@ class JazzMidiPlayer {
         
         for event in events {
             let grooveOffset = trackName == "🥁 鼓组"
-                ? Double.random(in: -0.5...0.5)
-                : Double.random(in: -1.2...1.2)
+                ? rng.double(in: -0.5...0.5)
+                : rng.double(in: -1.2...1.2)
             do { try await safeSleep(to: event.absoluteSlot + grooveOffset) } catch { return }
             let sampler: AVAudioUnitSampler = trackName == "🥁 鼓组" ? drumSampler
                                             : trackName == "🎸 贝斯" ? bassSampler : pianoSampler
             if event.volume > 0 {
-                let jitter = trackName == "🎹 钢琴" ? Int.random(in: -3...3) : Int.random(in: -2...2)
+                let jitter = trackName == "🎹 钢琴" ? rng.int(in: -3...3) : rng.int(in: -2...2)
                 let vel = UInt8(max(0, min(127, Int(event.volume) + jitter)))
                 sampler.startNote(event.pitch, withVelocity: vel, onChannel: event.channel)
             }
@@ -639,7 +646,7 @@ class JazzMidiPlayer {
                 let physicalStartBeat = cumulativeBeat + currentBeatPosition + appliedOffset
                 let startSlot = physicalStartBeat * 120.0
                 
-                let grooveOffset = Double.random(in: -1.2...1.2)
+                let grooveOffset = rng.double(in: -1.2...1.2)
                 do { try await safeSleep(to: startSlot + grooveOffset) } catch { return }
                 
                 DispatchQueue.main.async { self.onNotePlay?("note-\(mIndex)-\(vIndex)") }
@@ -653,7 +660,7 @@ class JazzMidiPlayer {
                     let staleHeld = heldTieNotes.filter { $0 != midiNumber }
                     for h in staleHeld { sampler.stopNote(h, onChannel: 0) }
                     heldTieNotes.subtract(staleHeld)
-                    if !note.isTieEnd { let j = Int.random(in: -3...3); sampler.startNote(midiNumber, withVelocity: UInt8(max(0, min(127, Int(velocity) + j))), onChannel: 0) }
+                    if !note.isTieEnd { let j = rng.int(in: -3...3); sampler.startNote(midiNumber, withVelocity: UInt8(max(0, min(127, Int(velocity) + j))), onChannel: 0) }
                     
                     if note.isTieStart {
                         heldTieNotes.insert(midiNumber)
@@ -705,10 +712,36 @@ class JazzMidiPlayer {
             let measure = solo[mIndex]
             var currentBeatPosition = 0.0
 
+            // [专题35] 播放前整拍规划：先解析该小节每个音符的数学时值，再交给 SwingPlanner 算时间偏移。
+            // 纯函数、不假设小节拍号，弱起/3/4/2/4/5 拍同样适用。
+            var plannerInputs: [SwingPlannerInput] = []
+            for pNote in measure.notes {
+                let pParts = pNote.duration.components(separatedBy: "_t")
+                let pRaw = pParts[0]
+                let pTuplet = pParts.count > 1 ? Int(pParts[1]) ?? 0 : 0
+                let pClean = pRaw.replacingOccurrences(of: "r", with: "").replacingOccurrences(of: "d", with: "")
+                var pMath = 0.0
+                switch pClean {
+                case "w": pMath = 4.0
+                case "h": pMath = 2.0
+                case "q": pMath = 1.0
+                case "8": pMath = 0.5
+                case "16": pMath = 0.25
+                case "32": pMath = 0.125
+                default: pMath = 0.5
+                }
+                if pRaw.contains("d") { pMath *= 1.5 }
+                if pTuplet == 3 { pMath *= (2.0 / 3.0) }
+                else if pTuplet == 5 { pMath *= (4.0 / 5.0) }
+                else if pNote.isTriplet { pMath *= (2.0 / 3.0) }
+                plannerInputs.append(SwingPlannerInput(mathDuration: pMath, tuplet: pTuplet, isTriplet: pNote.isTriplet))
+            }
+            let swingPlans = SwingPlanner.plan(plannerInputs, swing: melodySwing)
+
             for (vIndex, note) in measure.notes.enumerated() {
                 if Task.isCancelled { return }
 
-                var mathDuration = 0.0; var playDuration = 0.0; var isUpbeat = false; var velocity: UInt8 = 75
+                var mathDuration = 0.0; var playDuration = 0.0; var velocity: UInt8 = 75
 
                 let parts = note.duration.components(separatedBy: "_t")
                 let rawDur = parts[0]
@@ -731,20 +764,18 @@ class JazzMidiPlayer {
                 else if note.isTriplet { mathDuration *= (2.0 / 3.0); velocity = 75 }
                 playDuration = mathDuration
 
-                let isSwing = cleanDur == "8" && !hasDot && tupletVal == 0 && !note.isTriplet
-                if isSwing {
-                    let positionInBeat = currentBeatPosition.truncatingRemainder(dividingBy: 1.0)
-                    // 风格化：正拍八分占 melodySwing，反拍八分占 1-melodySwing（0.67 时等价旧的 0.67/0.33）
-                    if positionInBeat < 0.1 || positionInBeat > 0.9 { playDuration = melodySwing; velocity = 75 }
-                    else { playDuration = 1.0 - melodySwing; isUpbeat = true; velocity = 82 }
+                // [专题35] 整拍规划结果驱动（替代旧的逐音 0.1/0.9 粗阈值判定）。
+                let plan = swingPlans[vIndex]
+                playDuration = plan.playDuration
+                let appliedOffset = plan.startOffset
+                // 力度：仅被推后且纯八分的反拍音给 82；附点/长音虽在时间上推后，但保持原力度，不加重。
+                if plan.isPushed, cleanDur == "8", !hasDot, tupletVal == 0, !note.isTriplet {
+                    velocity = 82
                 }
-
-                // 反拍八分起点从数学位置 0.5 推后到 melodySwing（0.67 时等价旧的 0.17）；0.5 直拍时为 0
-                let appliedOffset = (isSwing && isUpbeat) ? (melodySwing - 0.5) : 0.0
                 let physicalStartBeat = cumulativeBeat + currentBeatPosition + appliedOffset
                 let startSlot = physicalStartBeat * 120.0
 
-                let grooveOffset = Double.random(in: -1.2...1.2)
+                let grooveOffset = rng.double(in: -1.2...1.2)
                 do { try await safeSleep(to: startSlot + grooveOffset) } catch { return }
                 didSchedule = true
 
@@ -787,7 +818,7 @@ class JazzMidiPlayer {
                     let staleHeld = heldTieNotes.filter { $0 != midiNumber }
                     for h in staleHeld { sampler.stopNote(h, onChannel: 0) }
                     heldTieNotes.subtract(staleHeld)
-                    if !note.isTieEnd { let j = Int.random(in: -3...3); sampler.startNote(midiNumber, withVelocity: UInt8(max(0, min(127, Int(velocity) + j))), onChannel: 0) }
+                    if !note.isTieEnd { let j = rng.int(in: -3...3); sampler.startNote(midiNumber, withVelocity: UInt8(max(0, min(127, Int(velocity) + j))), onChannel: 0) }
 
                     if note.isTieStart {
                         heldTieNotes.insert(midiNumber)

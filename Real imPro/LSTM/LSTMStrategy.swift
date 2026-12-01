@@ -14,6 +14,7 @@
 import Foundation
 
 /// LSTM 功能总开关，默认关闭。P1 不接正式 UI，仅 DEBUG 调试入口可调用。
+// [未使用 20261127] 全库无任何引用（在用的是 LSTMDebugSwitch），暂保留待确认，不删除。
 enum LSTMFeature {
     static var enabled = false
 }

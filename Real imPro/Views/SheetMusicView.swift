@@ -42,6 +42,8 @@ struct SheetMusicView: UIViewRepresentable {
     var repeatAnnotations: [RepeatAnnotation]? = nil      // [反复展开 v3] 反复记号注解（Notation 模式）
     var onNoteClick: ((String) -> Void)? = nil
     var onTermClick: ((String) -> Void)? = nil            // [Key Section 术语] 点击棕色砖名，回传原始完整砖名
+    // [平台间距分流 20261127] 五线谱系统垂直步进：iPhone 紧凑(120)，iPad/Mac 宽松(160)，由各平台根视图传入
+    var systemSpacing: CGFloat = 120
     
     // 🌟 终极安全版 Coordinator
     class Coordinator: NSObject, WKScriptMessageHandler {
@@ -852,6 +854,8 @@ struct SheetMusicView: UIViewRepresentable {
                         log("总小节数：" + measuresData.length);
                         var canvasWidth = div.clientWidth || 900;
                         var startX = 10; var startY = 30;
+                        // [平台间距分流] 由 Swift SheetMusicView.systemSpacing 注入（iPhone 120 / iPad·Mac 160）
+                        var SYSTEM_SPACING = \(Int(systemSpacing));
                         var safeCanvasWidth = canvasWidth - 20;
 
                         // [反复展开 v3] 预处理 voltaRanges：把 voltaStart 编号与 voltaStop 位置配对
@@ -981,7 +985,8 @@ struct SheetMusicView: UIViewRepresentable {
                         }
                         if (currentLine.length > 0) { lines.push(currentLine); }
                         
-                        var canvasHeight = lines.length * 190 + 100;
+                        // [平台间距分流] 每行 = systemSpacing + 20 余量，末行底部低音（下加线）不被裁
+                        var canvasHeight = lines.length * (SYSTEM_SPACING + 20) + 100;
                         var renderer = new VF.Renderer(div, VF.Renderer.Backends.SVG);
                         renderer.resize(canvasWidth, canvasHeight);
                         var context = renderer.getContext();
@@ -1532,7 +1537,9 @@ struct SheetMusicView: UIViewRepresentable {
                                 context.restore();
                             }
 
-                            y += 170;
+                            // [平台间距分流] 系统步进由平台传入（iPhone 120 紧凑 / iPad·Mac 160 宽松）；
+                            // 实测极端音（最低 F#3 下加3线 / 最高 C6 上加2线）与下一行和弦标签间仍留安全间隙，符干朝五线谱内回伸。
+                            y += SYSTEM_SPACING;
                         }
 
                         // ── 跨小节/跨行 tie：手动绘制弧线 ──

@@ -120,6 +120,7 @@ enum MusicXMLChordMapper {
             ("^7 alter #5$", "7#5"),
             ("^7 alter b5$", "7b5"),
             ("^7\\+$", "7#5"),
+            ("^9 alter #5$", "9#5"),
             ("^9 add #11$", "9#11"),
             ("^6 add 9$", "M69"),
             ("^m7 alter b5$", "m7b5"),

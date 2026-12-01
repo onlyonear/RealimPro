@@ -53,7 +53,7 @@ struct ImprolyzeApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView().environmentObject(iap)
+            RootView().environmentObject(iap)
         }
     }
 }

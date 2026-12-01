@@ -65,7 +65,7 @@ enum SoloistIntegration {
     ///   - roadmapBeats:    roadmap 实际总拍长。必须与 targetMeasures×4 完全一致才启用，
     ///                      保证 soloist 产出 slot 总数与既有排版/播放切分口径一致。
     static func wrapIfAvailable(grammar: JazzImproStrategy,
-                                algorithm: ContentView.ImproAlgorithmType,
+                                algorithm: ImproAlgorithmType,
                                 targetMeasures: Int,
                                 roadmapBeats: Double,
                                 timeSignature: String,

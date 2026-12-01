@@ -38,7 +38,7 @@ enum GrammarSegmentMode: String, CaseIterable {
     /// 不再读 UserDefaults——避免盲听期残留的 "segment" 把用户锁在旧行为。
     /// 若日后需内部 A/B：把下面一行换回
     /// `GrammarSegmentMode(rawValue: UserDefaults.standard.string(forKey: "grammarSegmentModeRaw") ?? "") ?? .wholeSong`
-    /// 并恢复 BandMixerView 的 PHRASE Menu 即可。
+    /// 并恢复调音台 MixerView 的 PHRASE Menu 即可。
     static func current() -> GrammarSegmentMode {
         .wholeSong
     }

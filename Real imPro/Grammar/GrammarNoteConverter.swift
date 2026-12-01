@@ -2148,9 +2148,9 @@ enum ColorPaletteMode: String, CaseIterable {
 ///
 /// 【2026-09-06 盲听定稿】两种都已完整实现并在调音台做过 A/B（Q4 实测：平均跳进 smooth 3.28 / rooted 5.66
 /// 半音，≥4 音连续同向段 rooted 少约 4 倍）。真机盲听结论：**Smooth 听感更佳，放弃 rooted(Leaps)**。
-/// 故调音台 OCTAVE 档已封存（BandMixerView 内注释）、生成链固定 .smooth（ContentView 显式注入）。
+/// 故调音台 OCTAVE 档已封存（调音台 MixerView 内注释）、生成链固定 .smooth（RootView 显式注入）。
 /// 本枚举与 getPitchFromScaleDegree 的 .rooted 分支完整保留、仅不再被选中；日后想再对比，
-/// 恢复 BandMixerView 的 OCTAVE Menu 与 ContentView 的 octaveRaw 注入即可（见各处 Q4 注释）。
+/// 恢复调音台 MixerView 的 OCTAVE Menu 与 RootView 的 octaveRaw 注入即可（见各处 Q4 注释）。
 enum OctavePlacementMode: String, CaseIterable {
     case smooth   // 就近上一音（Swift 现状，默认）
     case rooted   // 锚定和弦根音（对齐 Java，大跳/有棱角）

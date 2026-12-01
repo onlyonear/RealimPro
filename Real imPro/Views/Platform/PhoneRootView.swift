@@ -1,348 +1,10 @@
 import SwiftUI
 import os
 
-struct ContentView: View {
+struct PhoneRootView: View {
     // MARK: 算法分组枚举
     // 组名为工具栏直接显示的英文短名（与 Basic/Master 同性质，不走本地化；mini 竖屏 72pt 不截断）
-    enum ImproAlgorithmGroup: String, Equatable {
-        // [旧码封存 P2.2a 20261009] 原工具栏显示名：case guide = "Guide"（乐手反馈 Guide 语义不完整，改为 GuideTone）
-        case guide = "GuideTone"   // [P2.2a] 仅改显示 rawValue；case 标识符仍是 .guide，所有 .guide 判断/worker/付费零改动；该组为 @State 不持久化，无老用户数据迁移
-        case grammar = "Grammar"   // [P2 20261009] 原 basic/master 两组合并为 Grammar
-        case learning = "Learning"   // [LSTM] 第3组：神经网络，付费（与大师文法同档）
-        case trading = "Trading"     // [M2-10] 第4组：Trading 互动
-        // [旧码封存 P2 20261009] 合并前的两个独立组：
-        // case basic = "Basic"
-        // case master = "Master"
-        // [方案21 20260915] 原第4组 .melody（在原旋律上花）已下线：Guide/Basic/Master 三组都只从和声生成，
-        // 原旋律对照改为五线谱 Original⇄Solo 胶囊（见 displayedMeasures / hasGeneratedImprovisation）。
-    }
 
-    // MARK: Guide Tone Line 四档线条预设（仅在组=Guide 时，第二控件显示）
-    // direction/maxDuration 显式注入 ImproVisorOriginalGuideToneStrategy；startDegree="1"、音域[60,79] 在 worker 写死
-    enum GuideLinePreset: CaseIterable {
-        case smooth, rising, falling, busy   // 平滑两拍 / 偏上行两拍 / 偏下行两拍 / 每拍换
-        var direction: Int { self == .rising ? 1 : (self == .falling ? -1 : 0) }
-        var maxDuration: Int { self == .busy ? 120 : 240 }
-        // 闭合态短名（音乐通用英文短词，受 algorithmLabelWidth 95pt 约束不截断）
-        var shortName: String {
-            switch self { case .smooth: "Smooth"; case .rising: "Rising"; case .falling: "Falling"; case .busy: "Busy" }
-        }
-        // 下拉行完整描述（中文 key → en.lproj；浮层不占工具栏宽度）
-        var fullDisplayName: String {
-            switch self {
-            case .smooth:  return NSLocalizedString("平滑·每和弦两拍", comment: "")
-            case .rising:  return NSLocalizedString("上行·每和弦两拍", comment: "")
-            case .falling: return NSLocalizedString("下行·每和弦两拍", comment: "")
-            case .busy:    return NSLocalizedString("密集·每拍换音", comment: "")
-            }
-        }
-    }
-
-    enum ImproAlgorithmType: String, Equatable {
-        // 基础组
-        case chordExercise = "Chord+App"
-        case colorTone = "Chord+Col"
-
-        // Great Lick（greatMoments 文法）：下拉显示在 Basic 组（实际分组见下方 currentAlgorithmList）
-        case Lick = "Great Lick"
-
-        // 大师组
-        case LeeMorgan = "LeeMorgan"
-        case charlieParker = "CharlieParker"
-        case billEvans = "BillEvans"
-        case joePass = "JoePass"
-        // 2026-09 新增 5 位大师（rawValue 即下拉菜单显示名，英文专有名词不本地化）
-        case cannonballAdderley = "Cannonball"
-        case chetBaker = "Chet Baker"
-        case johnColtrane = "Coltrane"
-        case milesDavis = "Miles"
-        case redGarland = "Red Garland"
-        // 2026-11 新增 3 位大师（headless 实测通过，资源已 addition 到 grammars/）
-        case artPepper = "Art Pepper"
-        case budPowell = "Bud Powell"
-        case wayneShorter = "Wayne Shorter"
-        // 2026-11 第二批 3 位大师（headless 实测通过）
-        case sonnyRollins = "Sonny Rollins"
-        case wesMontgomery = "Wes Montgomery"
-        case dizzyGillespie = "Dizzy Gillespie"
-        // 2026-11 第三批 7 位大师（第一梯队收尾）
-        case stanGetz = "Stan Getz"
-        case freddieHubbard = "Freddie Hubbard"
-        case joeHenderson = "Joe Henderson"
-        case dexterGordon = "Dexter Gordon"
-        case gerryMulligan = "Gerry Mulligan"
-        case tommyFlanagan = "Tommy Flanagan"
-        case jjJohnson = "J.J. Johnson"
-        // 2026-11 第四批 8 位大师（第二梯队）
-        case jackieMcLean = "Jackie McLean"
-        case kennyBarron = "Kenny Barron"
-        case patMartino = "Pat Martino"
-        case artFarmer = "Art Farmer"
-        case woodyShaw = "Woody Shaw"
-        case warneMarsh = "Warne Marsh"
-        case kennyBurrell = "Kenny Burrell"
-        case bobBerg = "Bob Berg"
-        // 2026-11 第五批 14 位大师（漏分类收尾）
-        case daveLiebman = "Dave Liebman"
-        case kennyDorham = "Kenny Dorham"
-        case tomHarrell = "Tom Harrell"
-        case grantGreen = "Grant Green"
-        case royHargrove = "Roy Hargrove"
-        case oliverNelson = "Oliver Nelson"
-        case keithJarrrett = "Keith Jarrett"
-        case georgeColeman = "George Coleman"
-        case bobBrookmeyer = "Bob Brookmeyer"
-        case vincentHerring = "Vincent Herring"
-        case jimmyHeath = "Jimmy Heath"
-        case blueMitchell = "Blue Mitchell"
-        case billWatrous = "Bill Watrous"
-        case wardellGray = "Wardell Gray"
-        case kennyGarrett = "Kenny Garrett"
-        case nickBrignola = "Nick Brignola"
-        case lesterYoung = "Lester Young"
-        case cliffordBrown = "Clifford Brown"
-        case cedarWalton = "Cedar Walton"
-        case joeLovano = "Joe Lovano"
-        case richPerry = "Rich Perry"
-        // 2026-11 Ballad/Waltz 回归 Java 本名（原 Ballads.rules/Waltzes.rules 改名）
-        case colemanHawkins = "Coleman Hawkins"
-        case tomHarrellWaltzes = "Tom Harrell Waltzes"
-        // [LSTM P2] Learning 组两个模型（走 LSTM，不进 getStrategyInstance / grammarFileName）
-        case combination = "Combination"
-        case greatMoments = "Great Moments"
-
-        /// 映射对应策略实例
-        func getStrategyInstance() -> GrammarStrategy? {
-            switch self {
-            case .chordExercise:   return GrammarStrategy.chord
-            case .colorTone:       return GrammarStrategy.color
-            case .charlieParker:   return GrammarStrategy.charlieParker
-            case .billEvans:       return GrammarStrategy.billEvans
-            case .joePass:         return GrammarStrategy.joePass
-            case .Lick:            return GrammarStrategy.Lick
-            case .colemanHawkins:  return GrammarStrategy.colemanHawkins
-            case .tomHarrellWaltzes: return GrammarStrategy.tomHarrellWaltzes
-            case .LeeMorgan:       return GrammarStrategy.LeeMorgan
-            case .cannonballAdderley: return GrammarStrategy.cannonballAdderley
-            case .chetBaker:       return GrammarStrategy.chetBaker
-            case .johnColtrane:    return GrammarStrategy.johnColtrane
-            case .milesDavis:      return GrammarStrategy.milesDavis
-            case .redGarland:      return GrammarStrategy.redGarland
-            case .artPepper:       return GrammarStrategy.artPepper
-            case .budPowell:       return GrammarStrategy.budPowell
-            case .wayneShorter:    return GrammarStrategy.wayneShorter
-            case .sonnyRollins:    return GrammarStrategy.sonnyRollins
-            case .wesMontgomery:   return GrammarStrategy.wesMontgomery
-            case .dizzyGillespie:  return GrammarStrategy.dizzyGillespie
-            case .stanGetz:         return GrammarStrategy.stanGetz
-            case .freddieHubbard:   return GrammarStrategy.freddieHubbard
-            case .joeHenderson:     return GrammarStrategy.joeHenderson
-            case .dexterGordon:     return GrammarStrategy.dexterGordon
-            case .gerryMulligan:    return GrammarStrategy.gerryMulligan
-            case .tommyFlanagan:    return GrammarStrategy.tommyFlanagan
-            case .jjJohnson:        return GrammarStrategy.jjJohnson
-            case .jackieMcLean:     return GrammarStrategy.jackieMcLean
-            case .kennyBarron:      return GrammarStrategy.kennyBarron
-            case .patMartino:       return GrammarStrategy.patMartino
-            case .artFarmer:        return GrammarStrategy.artFarmer
-            case .woodyShaw:        return GrammarStrategy.woodyShaw
-            case .warneMarsh:       return GrammarStrategy.warneMarsh
-            case .kennyBurrell:     return GrammarStrategy.kennyBurrell
-            case .bobBerg:          return GrammarStrategy.bobBerg
-            case .daveLiebman:      return GrammarStrategy.daveLiebman
-            case .kennyDorham:      return GrammarStrategy.kennyDorham
-            case .tomHarrell:       return GrammarStrategy.tomHarrell
-            case .grantGreen:       return GrammarStrategy.grantGreen
-            case .royHargrove:     return GrammarStrategy.royHargrove
-            case .oliverNelson:    return GrammarStrategy.oliverNelson
-            case .keithJarrrett:   return GrammarStrategy.keithJarrrett
-            case .georgeColeman:   return GrammarStrategy.georgeColeman
-            case .bobBrookmeyer:   return GrammarStrategy.bobBrookmeyer
-            case .vincentHerring:  return GrammarStrategy.vincentHerring
-            case .jimmyHeath:       return GrammarStrategy.jimmyHeath
-            case .blueMitchell:    return GrammarStrategy.blueMitchell
-            case .billWatrous:     return GrammarStrategy.billWatrous
-            case .wardellGray:     return GrammarStrategy.wardellGray
-            case .kennyGarrett:    return GrammarStrategy.kennyGarrett
-            case .nickBrignola:    return GrammarStrategy.nickBrignola
-            case .lesterYoung:     return GrammarStrategy.lesterYoung
-            case .cliffordBrown:   return GrammarStrategy.cliffordBrown
-            case .cedarWalton:     return GrammarStrategy.cedarWalton
-            case .joeLovano:       return GrammarStrategy.joeLovano
-            case .richPerry:       return GrammarStrategy.richPerry
-            case .combination, .greatMoments: return nil   // [LSTM P2] LSTM 不走文法策略（worker 内 group 分流）
-            }
-        }
-        
-        /// 映射文法文件名
-        var grammarFileName: String {
-            switch self {
-            case .chordExercise:   return "chord"
-            case .colorTone:       return "color"
-            case .charlieParker:   return "Bebop"
-            case .billEvans:       return "BillEvans"
-            case .joePass:         return "JoePass"
-            case .Lick:            return "greatMoments"
-            case .colemanHawkins:  return "ColemanHawkins-Ballads"
-            case .tomHarrellWaltzes: return "TomHarrell-Waltzes"
-            case .LeeMorgan:           return "Blues"
-            case .cannonballAdderley: return "CannonballAdderley"
-            case .chetBaker:       return "ChetBaker"
-            case .johnColtrane:    return "JohnColtrane"
-            case .milesDavis:      return "MilesDavis"
-            case .redGarland:      return "RedGarland"
-            case .artPepper:       return "ArtPepper"
-            case .budPowell:       return "BudPowell"
-            case .wayneShorter:    return "WayneShorter"
-            case .sonnyRollins:    return "SonnyRollins"
-            case .wesMontgomery:   return "WesMontgomery"
-            case .dizzyGillespie:  return "DizzyGillespie"
-            case .stanGetz:         return "StanGetz"
-            case .freddieHubbard:   return "FreddieHubbard"
-            case .joeHenderson:     return "JoeHenderson"
-            case .dexterGordon:     return "DexterGordon"
-            case .gerryMulligan:    return "GerryMulligan"
-            case .tommyFlanagan:    return "TommyFlanagan"
-            case .jjJohnson:        return "JJJohnson"
-            case .jackieMcLean:     return "JackieMcLean"
-            case .kennyBarron:      return "KennyBarron"
-            case .patMartino:       return "PatMartino"
-            case .artFarmer:        return "ArtFarmer"
-            case .woodyShaw:        return "WoodyShaw"
-            case .warneMarsh:       return "WarneMarsh"
-            case .kennyBurrell:     return "KennyBurrell"
-            case .bobBerg:          return "BobBerg"
-            case .daveLiebman:     return "DaveLiebman"
-            case .kennyDorham:     return "KennyDorham"
-            case .tomHarrell:      return "TomHarrell"
-            case .grantGreen:      return "GrantGreen"
-            case .royHargrove:     return "RoyHargrove"
-            case .oliverNelson:   return "OliverNelson"
-            case .keithJarrrett:   return "KeithJarrrett"
-            case .georgeColeman:   return "GeorgeColeman"
-            case .bobBrookmeyer:   return "BobBrookmeyer"
-            case .vincentHerring:  return "VincentHerring"
-            case .jimmyHeath:     return "JimmyHeath"
-            case .blueMitchell:   return "BlueMitchell"
-            case .billWatrous:    return "BillWatrous"
-            case .wardellGray:   return "WardellGray"
-            case .kennyGarrett:  return "KennyGarrett"
-            case .nickBrignola:  return "NickBrignola"
-            case .lesterYoung:   return "LesterYoung"
-            case .cliffordBrown: return "CliffordBrown"
-            case .cedarWalton:   return "CedarWalton"
-            case .joeLovano:     return "JoeLovano"
-            case .richPerry:     return "RichPerry"
-            case .combination, .greatMoments: return ""    // [LSTM P2] LSTM 无文法文件
-            }
-        }
-
-        // [P2] 付费大师文法集合（9 位）：合并后付费判定从「组 = Master」改为「具体语法属于本集合」。
-        //   3 个免费基础语法（chordExercise / colorTone / Lick）与两个 LSTM 模型不在本集合（Learning 整组另判）。
-        static let paidGrammarTypes: Set<ImproAlgorithmType> = [
-            .LeeMorgan, .charlieParker, .billEvans, .joePass,
-            .cannonballAdderley, .chetBaker, .johnColtrane, .milesDavis, .redGarland,
-            .artPepper, .budPowell, .wayneShorter,
-            .sonnyRollins, .wesMontgomery, .dizzyGillespie,
-            .stanGetz, .freddieHubbard, .joeHenderson, .dexterGordon,
-            .gerryMulligan, .tommyFlanagan, .jjJohnson,
-            .jackieMcLean, .kennyBarron, .patMartino, .artFarmer,
-            .woodyShaw, .warneMarsh, .kennyBurrell, .bobBerg,
-            .daveLiebman, .kennyDorham, .tomHarrell, .grantGreen,
-            .royHargrove, .oliverNelson, .keithJarrrett, .georgeColeman,
-            .bobBrookmeyer, .vincentHerring, .jimmyHeath, .blueMitchell,
-            .billWatrous, .wardellGray,
-            .colemanHawkins, .tomHarrellWaltzes,
-            .kennyGarrett, .nickBrignola, .lesterYoung, .cliffordBrown,
-            .cedarWalton, .joeLovano, .richPerry
-        ]
-        /// 是否为付费大师文法（Grammar 合并组逐行加锁 / 付费墙统一判据）
-        var isPaidGrammar: Bool { Self.paidGrammarTypes.contains(self) }
-
-        /// 乐器分组名（nil = Basic 组，不折叠、平铺在最前）
-        var instrumentGroup: String? {
-            switch self {
-            case .chordExercise, .colorTone, .Lick: return nil
-            case .billEvans, .budPowell, .tommyFlanagan, .kennyBarron, .keithJarrrett, .redGarland, .cedarWalton:
-                return "Piano"
-            case .joePass, .wesMontgomery, .patMartino, .grantGreen, .kennyBurrell:
-                return "Guitar"
-            case .charlieParker, .cannonballAdderley, .artPepper, .jackieMcLean, .vincentHerring, .kennyGarrett:
-                return "Alto Sax"
-            case .johnColtrane, .wayneShorter, .sonnyRollins, .stanGetz, .joeHenderson,
-                 .dexterGordon, .warneMarsh, .oliverNelson, .georgeColeman, .jimmyHeath,
-                 .wardellGray, .bobBerg, .daveLiebman, .colemanHawkins,
-                 .lesterYoung, .joeLovano, .richPerry:
-                return "Tenor Sax"
-            case .LeeMorgan, .dizzyGillespie, .freddieHubbard, .artFarmer, .woodyShaw,
-                 .kennyDorham, .royHargrove, .blueMitchell, .chetBaker, .milesDavis, .cliffordBrown:
-                return "Trumpet"
-            case .jjJohnson, .bobBrookmeyer, .billWatrous:
-                return "Trombone"
-            case .gerryMulligan, .tomHarrell, .tomHarrellWaltzes, .nickBrignola:
-                return "Other"
-            case .combination, .greatMoments: return nil
-            }
-        }
-
-        /// 该语法对应的 Solo 主音色（调音台第一轨 / 生成 solo 联动）。
-        /// Other 按具体大师精确映射；其余按乐器组；Basic 与 LSTM 默认 tenorSax 保持现状听感。
-        var soloInstrument: SoloInstrument {
-            switch self {
-            // Other 精确处理
-            case .gerryMulligan, .nickBrignola:
-                return .baritoneSax
-            case .tomHarrell, .tomHarrellWaltzes:
-                return .trumpet
-            // 6 个乐器组
-            case .billEvans, .budPowell, .tommyFlanagan, .kennyBarron,
-                 .keithJarrrett, .redGarland, .cedarWalton:
-                return .piano
-            case .joePass, .wesMontgomery, .patMartino, .grantGreen, .kennyBurrell:
-                return .guitar
-            case .charlieParker, .cannonballAdderley, .artPepper,
-                 .jackieMcLean, .vincentHerring, .kennyGarrett:
-                return .altoSax
-            case .johnColtrane, .wayneShorter, .sonnyRollins, .stanGetz, .joeHenderson,
-                 .dexterGordon, .warneMarsh, .oliverNelson, .georgeColeman, .jimmyHeath,
-                 .wardellGray, .bobBerg, .daveLiebman, .colemanHawkins,
-                 .lesterYoung, .joeLovano, .richPerry:
-                return .tenorSax
-            case .LeeMorgan, .dizzyGillespie, .freddieHubbard, .artFarmer, .woodyShaw,
-                 .kennyDorham, .royHargrove, .blueMitchell, .chetBaker,
-                 .milesDavis, .cliffordBrown:
-                return .trumpet
-            case .jjJohnson, .bobBrookmeyer, .billWatrous:
-                return .trombone
-            // Basic（instrumentGroup nil）与 LSTM：默认 tenorSax
-            case .chordExercise, .colorTone, .Lick, .combination, .greatMoments:
-                return .tenorSax
-            }
-        }
-
-        /// 按固定乐器分组顺序排列 options（Basic 在前，乐器组折叠）
-        static func groupedOptions(_ options: [ImproAlgorithmType]) -> [OptionGroup] {
-            let basics = options.filter { $0.instrumentGroup == nil }
-            let masters = options.filter { $0.instrumentGroup != nil }
-            let groups = Dictionary(grouping: masters) { $0.instrumentGroup! }
-            let order = ["Piano", "Guitar", "Alto Sax", "Tenor Sax", "Trumpet", "Trombone", "Other"]
-            var result: [OptionGroup] = []
-            if !basics.isEmpty { result.append(OptionGroup(id: "Basic", displayName: nil, items: basics)) }
-            for name in order {
-                if let items = groups[name] {
-                    result.append(OptionGroup(id: name, displayName: name, items: items.sorted { $0.rawValue < $1.rawValue }))
-                }
-            }
-            return result
-        }
-    }
-
-    /// 下拉分组单元（Basic 组 displayName 为 nil，不折叠）
-    struct OptionGroup: Identifiable {
-        let id: String
-        let displayName: String?
-        let items: [ImproAlgorithmType]
-    }
     // MARK: - 状态管理
     // 当前选中的歌单（根据选中的索引动态获取）
     private var currentPlaylist: JazzPlaylist {
@@ -374,12 +36,14 @@ struct ContentView: View {
     @EnvironmentObject var iapManager: IAPManager
     
     // 侧边栏显示状态
-    @State private var showSidebar = UIScreen.main.bounds.width >= 950
+    @State private var showSidebar = UIScreen.main.bounds.width >= LayoutBreakpoints.sidebarInlineMinWidth
     // [P2.3] 语义变更：本状态现驱动「五线谱界面屏幕右边缘向左滑」呼出的【致谢与开源许可页】（原和弦音/色彩音字典已移至设置卡问号帮助）
     @State private var showChordDictionary = false
+    // [专题35-百科] 左缘右滑呼出「大师百科」
+    @State private var showEncyclopedia = false
     @State private var showPaywall = false
     @State private var pendingMasterAlgorithm: ImproAlgorithmType? = nil
-    private var sidebarAsOverlay: Bool { toolbarSize.width < 950 }
+    private var sidebarAsOverlay: Bool { toolbarSize.width < LayoutBreakpoints.sidebarInlineMinWidth }
 
     // [P2.3] 右缘左滑页内容：致谢与开源许可整页（LicensesView 包导航栈 + 右上完成 + 左缘右滑关闭；竖全屏/横 780 抽屉由调用处套 frame）
     @ViewBuilder private var licensesDrawerContent: some View {
@@ -399,6 +63,30 @@ struct ContentView: View {
             // 左边缘向右滑 → 关闭（与原色彩音页对称；22pt 为透明手势热区，Form 自带分组内边距，不压许可文字）
             EdgePanProxy(edge: .left) {
                 withAnimation(.easeInOut(duration: 0.22)) { showChordDictionary = false }
+            }
+            .frame(width: 22)
+            .allowsHitTesting(true)
+        }
+    }
+
+    // [专题35-百科] 左缘右滑「大师百科」抽屉内容：导航栈 + 右上完成 + 右缘左滑关闭
+    @ViewBuilder private var encyclopediaDrawerContent: some View {
+        NavigationStack {
+            PhoneEncyclopediaView()
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(NSLocalizedString("完成", comment: "")) {
+                            withAnimation(.easeInOut(duration: 0.22)) { showEncyclopedia = false }
+                        }
+                        .fontWeight(.semibold)
+                    }
+                }
+        }
+        .overlay(alignment: .trailing) {
+            // 抽屉右缘向左滑 → 关闭
+            EdgePanProxy(edge: .right) {
+                withAnimation(.easeInOut(duration: 0.22)) { showEncyclopedia = false }
             }
             .frame(width: 22)
             .allowsHitTesting(true)
@@ -447,8 +135,17 @@ struct ContentView: View {
         toolbarSize.height > toolbarSize.width && toolbarSize.width < 950
     }
 
+    /// 仅 iPhone 竖屏（容器宽度 <480）：截断修复的唯一门控。
+    /// 480 落在设备真空带——iPhone 竖屏最大 440、iPad 竖屏最小 744，故 iPad/Mac 数学上无法命中。
+    private var isCompactPhone: Bool {
+        toolbarSize.width < LayoutBreakpoints.densityCompactMaxWidth
+    }
+
     /// 算法组 Menu 宽度（容纳最长 Grammar/Learning + chevron 不截断）
     private var segmentedControlMaxWidth: CGFloat {
+        // [截断修复] 仅 iPhone 竖屏（<480）前置：minWidth 下限 76，实际按真实字宽自然长到约 83、不裁字；
+        //   iPad mini 744 不命中此分支，继续走下方 showCompactLabels 返回 92，返回值一个不动。
+        if isCompactPhone { return 76 }
         // [P2.2 R2 20261009] mini 竖屏固定 86（CoreText 实测 Grammar@11pt medium 文字宽 49.58，
         //   +HStack spacing4 + chevron.down(.caption≈9~12) + 左右 padding20 ≈ 82.6~85.6，取 86 留余量；
         //   Learning@11=46.64 更窄）。旧值 72 会把 Grammar 截成 "Gra…"。
@@ -489,7 +186,7 @@ struct ContentView: View {
     private func savePlaylists() {
         let userSongs = Array(playlists[0].songs.dropFirst())
         guard let data = try? JSONEncoder().encode(userSongs) else { return }
-        try? data.write(to: ContentView.saveURL)
+        try? data.write(to: PhoneRootView.saveURL)
     }
 
     // MARK: - 用户导入的命名歌单（独立持久化：不碰 My Songs 存档，也不碰内置 Classic Jazz）
@@ -1164,16 +861,16 @@ struct ContentView: View {
     @State private var fileImportError: String? = nil // 🌟 文件级错误消息
     @State private var importReportNote: String? = nil // MusicXML 成功导入说明（风格/速度）
     @State private var showFileReadError = false     // 文件选择器物化失败（iCloud 未下载等）
-    @State private var playlists: [JazzPlaylist] = ContentView.loadPlaylists()
-    @State private var importedPlaylists: [JazzPlaylist] = ContentView.loadImportedPlaylists()
+    @State private var playlists: [JazzPlaylist] = PhoneRootView.loadPlaylists()
+    @State private var importedPlaylists: [JazzPlaylist] = PhoneRootView.loadImportedPlaylists()
     @State private var selectedPlaylistIndex = 0
 
     // MARK: - 内置 Classic Jazz（公共领域80首，Bundle 加载；加载失败为 nil 时该功能整体优雅缺席）
-    @State private var builtinLibrary: BuiltinClassicLibrary? = ContentView.loadBuiltinLibrary()
+    @State private var builtinLibrary: BuiltinClassicLibrary? = PhoneRootView.loadBuiltinLibrary()
     // [Practice] 内置练习曲集（12 首经典和声走向，固定不可隐藏）
-    @State private var practiceLibrary: BuiltinPracticeLibrary? = ContentView.loadPracticeLibrary()
+    @State private var practiceLibrary: BuiltinPracticeLibrary? = PhoneRootView.loadPracticeLibrary()
     // [For Soloist] 内置大师适配曲集（11 首纯和弦骨架，固定不可隐藏，无 Bundle 依赖）
-    @State private var forSoloistLibrary: BuiltinForSoloistLibrary? = ContentView.loadForSoloistLibrary()
+    @State private var forSoloistLibrary: BuiltinForSoloistLibrary? = PhoneRootView.loadForSoloistLibrary()
 
     /// For Soloist 歌曲 id → 大师友好名（供 SidebarView 区分同名版本）
     private var soloistMasterMap: [UUID: String] {
@@ -1202,7 +899,7 @@ struct ContentView: View {
     // 内置单曲删除记录（稳定键 = 标题|作曲家，不用易变的 UUID）
     @State private var hiddenBuiltinSongKeys: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "hiddenBuiltinSongKeys") ?? [])
     // 废纸篓（My Songs / 导入组的单曲删除先进入这里，可恢复；内置组不进）
-    @State private var trashItems: [TrashItem] = ContentView.loadTrash()
+    @State private var trashItems: [TrashItem] = PhoneRootView.loadTrash()
     // 当前是否正显示“内置原曲旋律”（仅用于此状态下禁用转调；非界面标签）
     @State private var isShowingBuiltinMelody = false
 
@@ -1219,10 +916,7 @@ struct ContentView: View {
     @State private var hasGeneratedSolo: Bool = false // 🌟 区分屏幕上当前是“骨架谱”还是“真实的 Solo”
    @State private var isGenerating: Bool = false       // 🌟 P0-1: 生成中状态（防重入 + 转圈遮罩）
    @State private var generationTask: Task<Void, Never>? // 🌟 P0-1: 后台生成任务句柄（离开页面/切歌时可取消）
-        #if DEBUG
-        @State private var debugLSTM: Bool = false   // [LSTM P1] DEBUG-only 调试开关（默认关）
-        #endif
-    
+
     // 🌟 新增：播放状态机与跳转锚点
     @State private var isPlaying: Bool = false
     @State private var isPaused: Bool = false
@@ -1317,7 +1011,7 @@ struct ContentView: View {
                 let maxScrollHeight = max(0, proxy.size.height - 53)
                 ZStack {
                     settingsDimmingLayer
-                    settingsCardLayer(maxScrollHeight: maxScrollHeight)
+                    settingsCardLayer(maxScrollHeight: maxScrollHeight, availableWidth: proxy.size.width)
                 }
                 .zIndex(10)
             }
@@ -1330,7 +1024,7 @@ struct ContentView: View {
                 withAnimation(.easeInOut(duration: 0.22)) { showModeSettings = false }
             }
     }
-    private func settingsCardLayer(maxScrollHeight: CGFloat) -> some View {
+    private func settingsCardLayer(maxScrollHeight: CGFloat, availableWidth: CGFloat) -> some View {
         ModeSettingsCard(
             group: selectedAlgorithmGroup,
             options: currentAlgorithmList,
@@ -1346,6 +1040,7 @@ struct ContentView: View {
             coordinator: tradingCoordinator,
             faithfulContext: selectedSong.map { FaithfulPreview.context(for: $0) },
             maxScrollHeight: maxScrollHeight,
+            maxCardWidth: availableWidth - 48,
             onClose: {
                 withAnimation(.easeInOut(duration: 0.22)) { showModeSettings = false }
             }
@@ -1392,7 +1087,7 @@ struct ContentView: View {
     // didGenerateInCurrentGroup：当前组内用户是否点过生成（转调时区分"只是铺了原旋律" vs "已生成该组 solo"）
     @State private var didGenerateInCurrentGroup: Bool = false
     // Q4 八度盲听已定稿（2026-09-06）：真机对比后固定 Smooth（听感更佳）、放弃 Leaps(rooted)，调音台入口已封存。
-    // 恢复 A/B 时：取消下行注释，并恢复 generateMeasuresWorker 的 octaveRaw 传参、注入，以及 BandMixerView 的 OCTAVE Menu。
+    // 恢复 A/B 时：取消下行注释，并恢复 generateMeasuresWorker 的 octaveRaw 传参、注入，以及 PhoneMixerView 的 OCTAVE Menu。
     // @AppStorage("octaveModeRaw") private var octaveModeRaw: String = OctavePlacementMode.smooth.rawValue
     
     /// 根据当前分组，动态返回下拉算法列表
@@ -1665,7 +1360,7 @@ struct ContentView: View {
     private func buildSongAnalysis(forSong song: JazzSong, key: String) -> AnalysisResult {
         // [旧码封存 J3 2026-10-08] 原 887-909 内联 roadmap 构建（workSong/timeSig/tsNum/for-in 拼 ChordBlock）
         // 已逐行抽到 buildAnalysisRoadmap，供 Chord Degrees 与 Key Sections 两套分析共用；
-        // 原文逐行保留于 J3_backup_20261008/ContentView.swift.J3bak。
+        // 原文逐行保留于 J3_backup_20261008/PhoneRootView.swift.J3bak。
         let m = buildAnalysisRoadmap(forSong: song, key: key)
         let keyInfo = KeyParser.parseKey(key)
         return PostProcessorFull.analyze(roadmap: m.roadmap,
@@ -2899,6 +2594,45 @@ struct ContentView: View {
                 }
                 .animation(.easeInOut(duration: 0.25), value: showChordDictionary)
             }
+            // [专题35-百科] 大师百科：左边缘向右滑呼出（与右滑致谢镜像对称）
+            .overlay(alignment: .leading) {
+                ZStack(alignment: .leading) {
+                    if showEncyclopedia {
+                        Color.black.opacity(0.22)
+                            .ignoresSafeArea()
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                withAnimation(.easeInOut(duration: 0.22)) { showEncyclopedia = false }
+                            }
+                            .transition(.opacity)
+                        Group {
+                            if geometry.size.width < 1000 {
+                                // 竖屏 / 紧凑分屏：全屏
+                                encyclopediaDrawerContent
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            } else {
+                                // 横屏 iPad：左侧抽屉（780 宽）
+                                encyclopediaDrawerContent
+                                    .frame(width: min(780, geometry.size.width * 0.96))
+                                    .frame(maxHeight: .infinity)
+                            }
+                        }
+                        .background(Color(.systemGroupedBackground))
+                        .shadow(color: Color.black.opacity(0.18), radius: 18, x: 4, y: 0)
+                        .transition(.move(edge: .leading))
+                    } else {
+                        // 仅屏幕左边缘热区；垂直方向排除顶部导航栏与底部控制栏，避免误拦截
+                        EdgePanProxy(edge: .left) {
+                            withAnimation(.easeInOut(duration: 0.25)) { showEncyclopedia = true }
+                        }
+                        .frame(width: 24)
+                        .padding(.top, 60)
+                        .padding(.bottom, 76)
+                        .ignoresSafeArea()
+                    }
+                }
+                .animation(.easeInOut(duration: 0.25), value: showEncyclopedia)
+            }
             // 设置面板
             .sheet(isPresented: $showSettings) {
                 SettingsView(
@@ -3034,7 +2768,6 @@ struct ContentView: View {
             let dbgArgs = ProcessInfo.processInfo.arguments
             if dbgArgs.contains("-lstm") {
                 LSTMDebugSwitch.useLSTM = true
-                debugLSTM = true
             }
             if dbgArgs.contains("-landscape") {
                 DebugOrientationDelegate.forceLandscapeIfNeeded()
@@ -3250,40 +2983,229 @@ struct ContentView: View {
         UIImpactFeedbackGenerator(style: style).impactOccurred()
     }
 
+    // MARK: - 侧栏呼出汉堡键（内联/抽屉两形态共用，逻辑单一）
+    private var sidebarToggleButton: some View {
+        Button(action: {
+            triggerImpactHaptic(.light)
+            withAnimation(.easeInOut(duration: 0.2)) {
+                showSidebar.toggle()
+            }
+        }) {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundColor(showSidebar ? .accentColor : .secondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableButtonStyle())
+    }
+
     // MARK: - 顶部工具栏
+    // MARK: - 播放/暂停动作（由顶栏 Button action 等价提取，方法体逐字未改，仅统一缩进）
+    private func handlePlay() {
+        triggerImpactHaptic(.light)   // 🌟 P0-2
+        if isTradingGroup {
+            // [fix157] 播放键按"活动源"分流，结束态不再误开新会话：
+            if tradingCoordinator.isPaused {
+                // 会话暂停 → 恢复会话
+                tradingCoordinator.resume()
+            } else if tradingCoordinator.isRunning {
+                // 会话运行中（播放键此时本应禁用，兜底直接返回）
+                return
+            } else if isPaused && canResumeSuspendedTask {
+                // 结束态普通回放被暂停、且播放源未切 → 恢复普通回放；标签已切则落到下方分支重新播放
+                JazzMidiPlayer.shared.resume()
+                isPaused = false
+                isPlaying = true
+            } else if isPlaying {
+                // 普通回放进行中（兜底）
+                return
+            } else if !displayedMeasures.isEmpty {
+                // 自然结束、保留累积谱：从选中音符位置普通回放，不清谱、不重开会话
+                // [Repeat] 结束态回放 N 遍：累积谱复制 N 遍拼接，高亮按全局→局部换算
+                let endingPerRepeat = displayedMeasures.count
+                let endingSolo: [GeneratedMeasure] = (0..<max(1, repeatCount)).flatMap { _ in displayedMeasures }
+                JazzMidiPlayer.shared.onNotePlay = { noteId in
+                    if noteId.isEmpty {
+                        TradingDisplay.shared.clearHighlight()
+                        self.playingNoteId = ""
+                        self.isPlaying = false
+                        self.isPaused = false
+                        self.activeMidiNotes = []
+                        return
+                    }
+                    guard noteId.hasPrefix("note-") else {
+                        TradingDisplay.shared.setHighlight(noteId)
+                        self.playingNoteId = noteId
+                        return
+                    }
+                    let parts = noteId.dropFirst(5).split(separator: "-")
+                    guard parts.count == 2,
+                          let globalM = Int(parts[0]),
+                          let noteIdx = Int(parts[1]) else {
+                        self.playingNoteId = noteId
+                        return
+                    }
+                    let localM = (self.repeatCount > 1 && endingPerRepeat > 0)
+                        ? globalM % endingPerRepeat : globalM
+                    let localNoteId = "note-\(localM)-\(noteIdx)"
+                    TradingDisplay.shared.setHighlight(localNoteId)
+                    // [G8] Original 标签：展开高亮经 measureMap+noteIndexMap 换算回原始小节（与非Trading H23 同源）；Solo 保持展开
+                    self.playingNoteId = self.showOriginalMelody
+                        ? self.tradingHighlightToOriginal(localNoteId)
+                        : localNoteId
+                }
+                JazzMidiPlayer.shared.playWithAccompaniment(
+                    solo: endingSolo,
+                    bpm: Double(tempo),
+                    style: selectedStyle.rawValue,
+                    startMeasure: startMeasureIndex)
+                taskSourceIsOriginal = showOriginalMelody
+                isPlaying = true
+                isPaused = false
+            }
+            // displayedMeasures 为空时播放键整体 disabled，无需处理
+        } else if isPaused && canResumeSuspendedTask {
+            JazzMidiPlayer.shared.resume()
+            isPaused = false
+            isPlaying = true
+        } else {
+            JazzMidiPlayer.shared.onNotePlay = { noteId in
+                DispatchQueue.main.async {
+                    if noteId.isEmpty {
+                        self.playingNoteId = ""
+                        self.isPlaying = false
+                        self.isPaused = false
+                        self.activeMidiNotes = []
+                        return
+                    }
+
+                    // [Repeat] 多遍时：全局 noteId → 局部，跨遍才刷新显示（N-1 次）
+                    var displayNoteId = noteId
+                    if self.playbackMeasures.count > self.displayedMeasures.count,
+                       noteId.hasPrefix("note-") {
+                        let parts = noteId.dropFirst(5).split(separator: "-")
+                        guard parts.count == 2,
+                              let globalM = Int(parts[0]),
+                              let noteIdx = Int(parts[1]),
+                              self.measuresPerRepeat > 0 else {
+                            self.playingNoteId = noteId   // 解析失败兜底
+                            return
+                        }
+                        let passIdx = globalM / self.measuresPerRepeat
+                        let localM = globalM % self.measuresPerRepeat
+
+                        if passIdx != self.currentRepeatIndex {
+                            self.currentRepeatIndex = passIdx
+                            if passIdx < self.generatedSoloRepeats.count {
+                                self.generatedSolo = self.generatedSoloRepeats[passIdx]
+                                self.soloVersion = UUID()   // [Repeat fix] 触发 WebView updateSheetMusic 重绘，否则数据变画面不变
+                            }
+                        }
+                        displayNoteId = "note-\(localM)-\(noteIdx)"
+                    }
+
+                    // [反复展开 v4] 1) 发声/activeMidi：按展开（displayedMeasures）下标，真实发声的音
+                    let soundParts = displayNoteId.split(separator: "-")
+                    if soundParts.count == 3,
+                       let soundMeasure = Int(soundParts[1]),
+                       let soundNoteIdx = Int(soundParts[2]),
+                       soundMeasure < self.displayedMeasures.count,
+                       soundNoteIdx < self.displayedMeasures[soundMeasure].notes.count {
+                        let soundNote = self.displayedMeasures[soundMeasure].notes[soundNoteIdx]
+                        if !soundNote.isRest, let midi = self.midiNumber(from: soundNote.pitch) {
+                            self.activeMidiNotes = [midi]
+                        } else {
+                            self.activeMidiNotes = []
+                        }
+                    }
+
+                    // [H23 fix] 2) 原始谱视图：展开小节 + note 下标 → 原始小节 + note 下标（弱起对齐）
+                    if self.showOriginalMelody,
+                       let s = self.selectedSong,
+                       let mmap = self.measureMap(for: s),
+                       let rawMel = self.rawMelody(for: s),
+                       displayNoteId.hasPrefix("note-") {
+                        let rawParts = displayNoteId.dropFirst(5).split(separator: "-")
+                        if rawParts.count == 2,
+                           let expM = Int(rawParts[0]),
+                           let nIdx = Int(rawParts[1]),
+                           expM < mmap.count {
+                            let rawM = mmap[expM]
+                            if expM < self.displayedMeasures.count,
+                               rawM < rawMel.count {
+                                let expMeasure = self.displayedMeasures[expM]
+                                let rawMeasure = rawMel[rawM]
+                                let align = self.noteIndexMap(expanded: expMeasure, raw: rawMeasure)
+                                if let rawNIdx = align[nIdx] {
+                                    displayNoteId = "note-\(rawM)-\(rawNIdx)"
+                                } else {
+                                    // [H23] 找不到可靠对齐 → 不高亮（不可错高亮）
+                                    displayNoteId = ""
+                                }
+                            }
+                        }
+                    }
+
+                    self.playingNoteId = displayNoteId
+                }
+            }
+            // [Repeat #128] 按当前 repeatCount 权威构造播放源（1X 原路径 / worker 多遍 / 纯伴奏复制 N 遍）
+            let playSolo = makeRepeatPlayback()
+            JazzMidiPlayer.shared.playWithAccompaniment(
+                solo: playSolo,   // [方案19] 播放跟随当前显示源（原旋律/即兴）
+                bpm: Double(tempo),
+                style: selectedStyle.rawValue,
+                startMeasure: startMeasureIndex
+            )
+            taskSourceIsOriginal = showOriginalMelody
+            isPlaying = true
+            isPaused = false
+        }
+    }
+
+    private func handlePause() {
+        triggerImpactHaptic(.light)   // 🌟 P0-2
+        if isTradingGroup {
+            // [fix157] 会话运行中暂停会话；结束态普通回放暂停播放器
+            if tradingCoordinator.isRunning {
+                tradingCoordinator.pause()
+            } else {
+                JazzMidiPlayer.shared.pause()
+                isPaused = true
+                isPlaying = false
+            }
+        } else {
+            JazzMidiPlayer.shared.pause()
+            isPaused = true
+            isPlaying = false
+        }
+    }
+
     private var topToolbar: some View {
         VStack(spacing: 8) {
             HStack(spacing: 0) {
-                // ===== 左栏 280pt =====
-                if horizontalSizeClass != .compact {
-                HStack(spacing: 12) {
-                    Button(action: {
-                        triggerImpactHaptic(.light)   // 🌟 P0-2
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            showSidebar.toggle()
-                        }
-                    }) {
-                        Image(systemName: "sidebar.left")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundColor(showSidebar ? .accentColor : .secondary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                // ===== 左栏：内联形态=汉堡+歌名(280)；抽屉形态=仅汉堡（歌名不常驻，由侧栏选中态标明）=====
+                if !sidebarAsOverlay {
+                    HStack(spacing: 12) {
+                        sidebarToggleButton
+
+                        Text(selectedSong?.title ?? NSLocalizedString("未选择歌曲", comment: ""))
+                            .font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
-                    .buttonStyle(PressableButtonStyle())
-                    
-                    Text(selectedSong?.title ?? NSLocalizedString("未选择歌曲", comment: ""))
-                        .font(.system(size: sidebarAsOverlay ? (isVerySmallScreen ? 13 : 14) : 15, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        // P2 工具栏紧凑化：竖屏收窄歌名（标签尺寸均不变），为右侧播放/生成键腾位；mini 80、11寸竖 96
-                        .frame(width: sidebarAsOverlay ? (isVerySmallScreen ? 80 : 96) : nil, alignment: .leading)
-                }
-                .padding(.horizontal, 18)
-                .frame(width: sidebarAsOverlay ? nil : 280, alignment: .leading)
+                    .padding(.horizontal, 18)
+                    .frame(width: 280, alignment: .leading)
+                } else {
+                    // 抽屉形态（窄屏）：仅汉堡键，不显示歌名、不占 280
+                    sidebarToggleButton
+                        .padding(.leading, 8)
                 }
                 
                 // ===== 右栏 =====
-                HStack(spacing: 12) {
+                // [截断修复] compact（iPhone 竖屏）spacing 12→6 收紧；iPad/Mac 维持 12 不变
+                HStack(spacing: isCompactPhone ? 6 : 12) {
                 if selectedSong != nil {
                     // 算法组
                     // [P2.2 R2 20261009] 紧凑竖屏（744/820/834）Menu 与 Settings 图标间距 12→6，
@@ -3420,7 +3342,8 @@ struct ContentView: View {
                     // [P2.2 R3] 外层同步 minWidth：父 HStack 压不穿下限，又允许内容略大时长大
                     .frame(minWidth: segmentedControlMaxWidth)
                     .layoutPriority(0)
-                    
+                    }   // HStack3366 闭合：仅含 Grammar Menu，自然宽不弹性（左组）
+
                     /* [旧码封存 P1 20261009] 第二下拉整块（Guide 四档预设 Menu / Basic-Master-Learning 语法 Menu，
                        含付费锁判定）；其职能已迁入 Settings 卡片：
                     if selectedAlgorithmGroup == .guide {
@@ -3515,6 +3438,10 @@ struct ContentView: View {
                     // }
                     // .buttonStyle(.plain)
                     // .layoutPriority(0)
+                    // 弹性分隔：左组（汉堡+Grammar）与右组（Settings/播放/停止/生成）之间，两端对齐、不撒散
+                    Spacer(minLength: 0)
+
+                    // Settings（右组）
                     Button {
                         showModeSettings = true
                     } label: {
@@ -3526,10 +3453,9 @@ struct ContentView: View {
                     }
                     .buttonStyle(PressableButtonStyle())
                     .layoutPriority(0)
-                    // P2：保留算法组弹性（窄屏时保护算法 Menu 不被压缩截断），其宽度由收窄歌名+生成键右边距腾出
-                    }.frame(maxWidth: .infinity)
-                    
-                    // [TopBar] 外层 HStack：包着调号、分隔线、BPM、拍号
+
+                    // [TopBar] 外层 HStack：包着调号、分隔线、BPM、拍号（仅内联大屏显示，overlay 窄屏收纳进调音台）
+                    if !sidebarAsOverlay {
                     HStack(spacing: isVerySmallScreen ? 3 : 6) {
                     
                     // [TopBar] 调号：点弹出 15 调网格卡片（像 iRealPro）
@@ -3593,6 +3519,7 @@ struct ContentView: View {
                     }.frame(width: isVerySmallScreen ? 28 : 36)
                     }
                     .layoutPriority(0.5)
+                    }   // 闭合 if !sidebarAsOverlay（调号块仅内联大屏显示）
                 } else {
                     Spacer()
                 }
@@ -3610,213 +3537,61 @@ struct ContentView: View {
                 //   图标在 44 框内居中，视觉边缘间距仍 20–32pt（≥旧 16pt）。若维持 16，紧凑竖屏会反向截断。
                 // [旧码封存 P2.2] HStack(spacing: 16) {
                 HStack(spacing: isCompactPortrait ? 0 : 4) {
-                    Button(action: {
-                        triggerImpactHaptic(.light)   // 🌟 P0-2
-                        if isTradingGroup {
-                            // [fix157] 播放键按"活动源"分流，结束态不再误开新会话：
-                            if tradingCoordinator.isPaused {
-                                // 会话暂停 → 恢复会话
-                                tradingCoordinator.resume()
-                            } else if tradingCoordinator.isRunning {
-                                // 会话运行中（播放键此时本应禁用，兜底直接返回）
-                                return
-                            } else if isPaused && canResumeSuspendedTask {
-                                // 结束态普通回放被暂停、且播放源未切 → 恢复普通回放；标签已切则落到下方分支重新播放
-                                JazzMidiPlayer.shared.resume()
-                                isPaused = false
-                                isPlaying = true
-                            } else if isPlaying {
-                                // 普通回放进行中（兜底）
-                                return
-                            } else if !displayedMeasures.isEmpty {
-                                // 自然结束、保留累积谱：从选中音符位置普通回放，不清谱、不重开会话
-                                // [Repeat] 结束态回放 N 遍：累积谱复制 N 遍拼接，高亮按全局→局部换算
-                                let endingPerRepeat = displayedMeasures.count
-                                let endingSolo: [GeneratedMeasure] = (0..<max(1, repeatCount)).flatMap { _ in displayedMeasures }
-                                JazzMidiPlayer.shared.onNotePlay = { noteId in
-                                    if noteId.isEmpty {
-                                        TradingDisplay.shared.clearHighlight()
-                                        self.playingNoteId = ""
-                                        self.isPlaying = false
-                                        self.isPaused = false
-                                        self.activeMidiNotes = []
-                                        return
-                                    }
-                                    guard noteId.hasPrefix("note-") else {
-                                        TradingDisplay.shared.setHighlight(noteId)
-                                        self.playingNoteId = noteId
-                                        return
-                                    }
-                                    let parts = noteId.dropFirst(5).split(separator: "-")
-                                    guard parts.count == 2,
-                                          let globalM = Int(parts[0]),
-                                          let noteIdx = Int(parts[1]) else {
-                                        self.playingNoteId = noteId
-                                        return
-                                    }
-                                    let localM = (self.repeatCount > 1 && endingPerRepeat > 0)
-                                        ? globalM % endingPerRepeat : globalM
-                                    let localNoteId = "note-\(localM)-\(noteIdx)"
-                                    TradingDisplay.shared.setHighlight(localNoteId)
-                                    // [G8] Original 标签：展开高亮经 measureMap+noteIndexMap 换算回原始小节（与非Trading H23 同源）；Solo 保持展开
-                                    self.playingNoteId = self.showOriginalMelody
-                                        ? self.tradingHighlightToOriginal(localNoteId)
-                                        : localNoteId
-                                }
-                                JazzMidiPlayer.shared.playWithAccompaniment(
-                                    solo: endingSolo,
-                                    bpm: Double(tempo),
-                                    style: selectedStyle.rawValue,
-                                    startMeasure: startMeasureIndex)
-                                taskSourceIsOriginal = showOriginalMelody
-                                isPlaying = true
-                                isPaused = false
-                            }
-                            // displayedMeasures 为空时播放键整体 disabled，无需处理
-                        } else if isPaused && canResumeSuspendedTask {
-                            JazzMidiPlayer.shared.resume()
-                            isPaused = false
-                            isPlaying = true
-                        } else {
-                            JazzMidiPlayer.shared.onNotePlay = { noteId in
-                                DispatchQueue.main.async {
-                                    if noteId.isEmpty {
-                                        self.playingNoteId = ""
-                                        self.isPlaying = false
-                                        self.isPaused = false
-                                        self.activeMidiNotes = []
-                                        return
-                                    }
-
-                                    // [Repeat] 多遍时：全局 noteId → 局部，跨遍才刷新显示（N-1 次）
-                                    var displayNoteId = noteId
-                                    if self.playbackMeasures.count > self.displayedMeasures.count,
-                                       noteId.hasPrefix("note-") {
-                                        let parts = noteId.dropFirst(5).split(separator: "-")
-                                        guard parts.count == 2,
-                                              let globalM = Int(parts[0]),
-                                              let noteIdx = Int(parts[1]),
-                                              self.measuresPerRepeat > 0 else {
-                                            self.playingNoteId = noteId   // 解析失败兜底
-                                            return
-                                        }
-                                        let passIdx = globalM / self.measuresPerRepeat
-                                        let localM = globalM % self.measuresPerRepeat
-
-                                        if passIdx != self.currentRepeatIndex {
-                                            self.currentRepeatIndex = passIdx
-                                            if passIdx < self.generatedSoloRepeats.count {
-                                                self.generatedSolo = self.generatedSoloRepeats[passIdx]
-                                                self.soloVersion = UUID()   // [Repeat fix] 触发 WebView updateSheetMusic 重绘，否则数据变画面不变
-                                            }
-                                        }
-                                        displayNoteId = "note-\(localM)-\(noteIdx)"
-                                    }
-
-                                    // [反复展开 v4] 1) 发声/activeMidi：按展开（displayedMeasures）下标，真实发声的音
-                                    let soundParts = displayNoteId.split(separator: "-")
-                                    if soundParts.count == 3,
-                                       let soundMeasure = Int(soundParts[1]),
-                                       let soundNoteIdx = Int(soundParts[2]),
-                                       soundMeasure < self.displayedMeasures.count,
-                                       soundNoteIdx < self.displayedMeasures[soundMeasure].notes.count {
-                                        let soundNote = self.displayedMeasures[soundMeasure].notes[soundNoteIdx]
-                                        if !soundNote.isRest, let midi = self.midiNumber(from: soundNote.pitch) {
-                                            self.activeMidiNotes = [midi]
-                                        } else {
-                                            self.activeMidiNotes = []
-                                        }
-                                    }
-
-                                    // [H23 fix] 2) 原始谱视图：展开小节 + note 下标 → 原始小节 + note 下标（弱起对齐）
-                                    if self.showOriginalMelody,
-                                       let s = self.selectedSong,
-                                       let mmap = self.measureMap(for: s),
-                                       let rawMel = self.rawMelody(for: s),
-                                       displayNoteId.hasPrefix("note-") {
-                                        let rawParts = displayNoteId.dropFirst(5).split(separator: "-")
-                                        if rawParts.count == 2,
-                                           let expM = Int(rawParts[0]),
-                                           let nIdx = Int(rawParts[1]),
-                                           expM < mmap.count {
-                                            let rawM = mmap[expM]
-                                            if expM < self.displayedMeasures.count,
-                                               rawM < rawMel.count {
-                                                let expMeasure = self.displayedMeasures[expM]
-                                                let rawMeasure = rawMel[rawM]
-                                                let align = self.noteIndexMap(expanded: expMeasure, raw: rawMeasure)
-                                                if let rawNIdx = align[nIdx] {
-                                                    displayNoteId = "note-\(rawM)-\(rawNIdx)"
-                                                } else {
-                                                    // [H23] 找不到可靠对齐 → 不高亮（不可错高亮）
-                                                    displayNoteId = ""
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    self.playingNoteId = displayNoteId
-                                }
-                            }
-                            // [Repeat #128] 按当前 repeatCount 权威构造播放源（1X 原路径 / worker 多遍 / 纯伴奏复制 N 遍）
-                            let playSolo = makeRepeatPlayback()
-                            JazzMidiPlayer.shared.playWithAccompaniment(
-                                solo: playSolo,   // [方案19] 播放跟随当前显示源（原旋律/即兴）
-                                bpm: Double(tempo),
-                                style: selectedStyle.rawValue,
-                                startMeasure: startMeasureIndex
-                            )
-                            taskSourceIsOriginal = showOriginalMelody
-                            isPlaying = true
-                            isPaused = false
-                        }
-                    }) {
-                        Image(systemName: "play.fill")
-                            .font(.title3)
-                            .foregroundColor(
-                                !displayedMeasures.isEmpty
-                                && !transportAudible
-                                ? .accentColor : .gray)
-                            .frame(width: 44, height: 44)   // [P2.2] 44pt 命中框
-                            .contentShape(Rectangle())      // [P2.2]
-                    }
-                    .buttonStyle(PressableButtonStyle())
-                    .disabled(
-                        displayedMeasures.isEmpty
-                        || transportAudible)  // [TopBarFix] 不管 Trading 还是非 Trading，"正在发声"时禁用播放键
-                    
-                    Button(action: {
-                        triggerImpactHaptic(.light)   // 🌟 P0-2
-                        if isTradingGroup {
-                            // [fix157] 会话运行中暂停会话；结束态普通回放暂停播放器
-                            if tradingCoordinator.isRunning {
-                                tradingCoordinator.pause()
+                    if isCompactPhone {
+                        // 窄屏（iPhone 竖屏，<480）：播放/暂停合一，单按钮按 transportAudible 切图标与动作。
+                        // 触觉反馈由 handlePlay/handlePause 内部触发，此处不重复。
+                        Button(action: {
+                            if transportAudible {
+                                handlePause()
                             } else {
-                                JazzMidiPlayer.shared.pause()
-                                isPaused = true
-                                isPlaying = false
+                                handlePlay()
                             }
-                        } else {
-                            JazzMidiPlayer.shared.pause()
-                            isPaused = true
-                            isPlaying = false
+                        }) {
+                            Image(systemName: transportAudible ? "pause.fill" : "play.fill")
+                                .font(.title3)
+                                .foregroundColor(
+                                    !displayedMeasures.isEmpty
+                                    ? .accentColor : .gray)
+                                .frame(width: 44, height: 44)   // 44pt 命中框
+                                .contentShape(Rectangle())
                         }
-                    }) {
-                        Image(systemName: "pause.fill")
-                            .font(.title3)
-                            .foregroundColor(
-                                !displayedMeasures.isEmpty
-                                && (isTradingGroup ? transportAudible : transportAudible)
-                                ? .accentColor : .gray)
-                            .frame(width: 44, height: 44)   // [P2.2] 44pt 命中框
-                            .contentShape(Rectangle())      // [P2.2]
+                        .buttonStyle(PressableButtonStyle())
+                        // [外审 P2-B] 合并 play/pause 两套禁用条件：仅无谱时禁用，其余按状态正常切换
+                        .disabled(displayedMeasures.isEmpty)
+                    } else {
+                        // 大屏（iPad 全形态 / Mac / iPhone 横屏，≥480）：保持播放、暂停两个独立按钮，零回归
+                        Button(action: handlePlay) {
+                            Image(systemName: "play.fill")
+                                .font(.title3)
+                                .foregroundColor(
+                                    !displayedMeasures.isEmpty
+                                    && !transportAudible
+                                    ? .accentColor : .gray)
+                                .frame(width: 44, height: 44)   // [P2.2] 44pt 命中框
+                                .contentShape(Rectangle())      // [P2.2]
+                        }
+                        .buttonStyle(PressableButtonStyle())
+                        .disabled(
+                            displayedMeasures.isEmpty
+                            || transportAudible)  // [TopBarFix] 不管 Trading 还是非 Trading，"正在发声"时禁用播放键
+
+                        Button(action: handlePause) {
+                            Image(systemName: "pause.fill")
+                                .font(.title3)
+                                .foregroundColor(
+                                    !displayedMeasures.isEmpty
+                                    && (isTradingGroup ? transportAudible : transportAudible)
+                                    ? .accentColor : .gray)
+                                .frame(width: 44, height: 44)   // [P2.2] 44pt 命中框
+                                .contentShape(Rectangle())      // [P2.2]
+                        }
+                        .buttonStyle(PressableButtonStyle())
+                        .disabled(
+                            displayedMeasures.isEmpty
+                            || (isTradingGroup
+                                ? !transportAudible
+                                : !transportAudible))
                     }
-                    .buttonStyle(PressableButtonStyle())
-                    .disabled(
-                        displayedMeasures.isEmpty
-                        || (isTradingGroup
-                            ? !transportAudible
-                            : !transportAudible))
                     
                     Button(action: {
                         triggerImpactHaptic(.light)   // 🌟 P0-2
@@ -3857,19 +3632,6 @@ struct ContentView: View {
 
             // 🌟 P0-2: 分隔线左右留白 12→8，为生成键 44pt 热区腾水平空间（纯装饰，不影响信息控件）
             Rectangle().fill(Color.gray.opacity(0.2)).frame(width: 1, height: 22).padding(.horizontal, 8)
-            #if DEBUG
-            Button(action: {
-                debugLSTM.toggle()
-                LSTMDebugSwitch.useLSTM = debugLSTM
-            }) {
-                Image(systemName: "brain.head.profile")
-                    .font(.title3)
-                    .foregroundColor(debugLSTM ? .green : .gray)
-            }
-            .buttonStyle(PressableButtonStyle())
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-            #endif
 
             Button(action: {
                 triggerImpactHaptic(.medium)   // 🌟 P0-2
@@ -3992,7 +3754,8 @@ struct ContentView: View {
                 let entry = TermGlossaryData.lookup(termName)
                 selectedTermEntry = entry
                 showTermCard = true
-            }
+            },
+            systemSpacing: 120   // [平台间距分流] 手机保持紧凑
         )
         // [M2-6b] Trading 每推一次新谱就换版本号，强制 WKWebView 重绘
         .onChange(of: tradingDisplay.version) { _ in soloVersion = UUID() }
@@ -4149,7 +3912,7 @@ struct ContentView: View {
                     .padding(.top, 12)
 
                     // 底部：乐队混音总控台
-                    BandMixerView(
+                    PhoneMixerView(
                         saxVolume: $saxVolume, pianoVolume: $pianoVolume,
                         bassVolume: $bassVolume, drumVolume: $drumVolume,
                         saxMuted: $saxMuted, pianoMuted: $pianoMuted,
@@ -4163,6 +3926,8 @@ struct ContentView: View {
                         grammarColorEnabled: $grammarColorEnabled,             // [Grammar Color 圆点 20260925]
                         lstmColorEnabled: $lstmColorEnabled,                  // [LSTM P2]
                         repeatCount: $repeatCount,                            // [Repeat]
+                        selectedKey: $selectedKey,                          // [WP5] 顶部三卡
+                        tempo: $tempo,                                      // [WP5]
                         // [LSTM P2] 传入当前组（取代布尔 isColorDotEligible）：右栏据此分流色彩键与置灰 TRANSFORM
                         group: selectedAlgorithmGroup,
                         isPlaying: isPlaying,
@@ -4228,7 +3993,7 @@ struct ContentView: View {
                // 🌟 新增：监听伴奏风格切换，实现无缝热重载
                 .onChange(of: selectedStyle) { newStyle in
                     #if DEBUG
-                    dprint("🔍 [ContentView] 风格切换: \(newStyle.rawValue)")
+                    dprint("🔍 [PhoneRootView] 风格切换: \(newStyle.rawValue)")
                     #endif
                     guard hasGeneratedSolo, (isPlaying || isPaused) else { return }
                     
@@ -4274,23 +4039,8 @@ struct ContentView: View {
                 }
             }
             
-            // 侧边栏隐藏时，左侧边缘的呼出按钮（仅 compact 模式显示）
-            if !showSidebar && horizontalSizeClass == .compact {
-                Button(action: {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        showSidebar = true
-                    }
-                }) {
-                    Image(systemName: "chevron.right")
-                        .font(.headline)
-                        .foregroundColor(.white)
-                        .frame(width: 20, height: 60)
-                        .background(Color.blue)
-                        .cornerRadius(4)
-                }
-                .padding(.leading, 2)
-                .transition(.opacity)
-            }
+            // [移除冗余入口] 原左缘蓝色 chevron 拉手已删除：展开歌单统一由左上角 sidebarToggleButton（sidebar.left）承担，
+            // 该按钮在抽屉形态（窄屏）常驻，功能完全重复，无需第二个入口。
         }
     }
     
@@ -4398,1134 +4148,7 @@ struct ContentView: View {
 }
 
 // MARK: - 废纸篓条目（被删歌曲 + 原始所属组名，供恢复）
-struct TrashItem: Identifiable, Codable {
-    var id = UUID()
-    let song: JazzSong
-    let sourcePlaylist: String
-}
-
-// MARK: - 📋 侧边栏视图
-struct SidebarView: View {
-    @Binding var playlists: [JazzPlaylist]
-    @Binding var selectedPlaylistIndex: Int
-    @Binding var selectedSong: JazzSong?
-    var onImportFromFile: () -> Void
-    var onImportFromLink: () -> Void
-    // 内置 Classic Jazz 分组相关（默认 nil = 没有内置库，行为与旧版完全一致）
-    var builtinPlaylistName: String? = nil
-    // 内置 For Soloist 分组名（默认 nil = 没有该库，行为与旧版完全一致）
-    var forSoloistPlaylistName: String? = nil
-    // For Soloist 歌曲 id → 大师友好名（区分同名版本；默认空，零影响）
-    var forSoloistMaster: [UUID: String] = [:]
-    var onDeleteBuiltinSong: ((JazzSong) -> Void)? = nil
-    var onHideBuiltinPlaylist: ((String) -> Void)? = nil
-    var onRestoreBuiltinPlaylist: (() -> Void)? = nil
-    // 用户导入的命名分组（默认空 = 无；这些组支持整组删除）
-    var importedPlaylistNames: Set<String> = []
-    var onDeleteImportedGroup: ((String) -> Void)? = nil
-    // 废纸篓（仅 My Songs / 导入组的单曲删除进入；内置组不进）
-    var trashItems: [TrashItem] = []
-    var onMoveSongToTrash: ((JazzSong, JazzPlaylist) -> Void)? = nil  // 单曲移入废纸篓
-    var onClearMySongs: (() -> Void)? = nil                          // 清空 My Songs（保留 Demo）
-    var onRestoreTrashItem: ((TrashItem) -> Void)? = nil             // 恢复废纸篓单曲
-    var onDeleteTrashItem: ((TrashItem) -> Void)? = nil              // 废纸篓单曲永久删
-    var onEmptyTrash: (() -> Void)? = nil                            // 清空废纸篓
-
-    // 待确认的删除动作（统一一个弹窗承载多种删除）
-    private enum PendingDeletion {
-        case userSong(JazzSong, JazzPlaylist)  // 用户组单曲（My Songs / 导入组）：移入废纸篓，带上所属分组
-        case builtinSong(JazzSong)             // 内置单曲：持久化隐藏（不进废纸篓）
-        case builtinGroup(String)              // 内置整组：持久化隐藏（可恢复）
-        case importedGroup(String)             // 导入整组：直接彻底删除（不进废纸篓）
-        case mySongsClear                      // 清空 My Songs（保留 Demo，其余进废纸篓）
-        case trashSong(TrashItem)              // 废纸篓单曲：永久删除
-        case emptyTrash                        // 清空废纸篓：永久删除
-    }
-    @State private var pendingDeletion: PendingDeletion? = nil
-    @State private var showDeleteConfirm = false        // 删除确认弹窗
-    @State private var pendingRestore: TrashItem? = nil // 待恢复的废纸篓条目（恢复确认弹窗）
-    @State private var searchText = ""
-    @State private var trashCollapsed = false           // 废纸篓分组折叠态
-    // 用“折叠集合”：默认空 = 全部展开，新增分组也自动展开，无需额外同步
-    @State private var collapsedPlaylists: Set<UUID> = []
-    // 首次出现时把所有分组强制收起（重启后默认全收，不记忆上次展开态）
-    @State private var didInitialCollapse = false
-
-    var currentPlaylist: JazzPlaylist {
-        playlists[selectedPlaylistIndex]
-    }
-
-    /// 组内按搜索词过滤（标题/作曲家）
-    private func filteredSongs(in playlist: JazzPlaylist) -> [JazzSong] {
-        guard !searchText.isEmpty else { return playlist.songs }
-        return playlist.songs.filter {
-            $0.title.localizedCaseInsensitiveContains(searchText) ||
-            $0.composer.localizedCaseInsensitiveContains(searchText)
-        }
-    }
-
-    /// 搜索时隐藏无匹配的分组
-    private var visiblePlaylists: [JazzPlaylist] {
-        playlists.filter { !filteredSongs(in: $0).isEmpty }
-    }
-
-    private func isBuiltin(_ playlist: JazzPlaylist) -> Bool {
-        playlist.name == builtinPlaylistName
-    }
-
-    /// My Songs 固定为 playlists[0]
-    private func isMySongs(_ playlist: JazzPlaylist) -> Bool {
-        playlists.firstIndex(where: { $0.id == playlist.id }) == 0
-    }
-
-    /// Demo 固定为 My Songs 的第一首，写死不可删
-    private func isDemo(_ song: JazzSong, in playlist: JazzPlaylist) -> Bool {
-        isMySongs(playlist) && playlist.songs.first?.id == song.id
-    }
-
-    /// 废纸篓按搜索词过滤（标题/作曲家）
-    private var filteredTrashItems: [TrashItem] {
-        guard !searchText.isEmpty else { return trashItems }
-        return trashItems.filter {
-            $0.song.title.localizedCaseInsensitiveContains(searchText) ||
-            $0.song.composer.localizedCaseInsensitiveContains(searchText)
-        }
-    }
-
-    private func toggleCollapse(_ id: UUID) {
-        if collapsedPlaylists.contains(id) { collapsedPlaylists.remove(id) }
-        else { collapsedPlaylists.insert(id) }
-    }
-
-    private func confirmDeletion() {
-        guard let pending = pendingDeletion else { return }
-        switch pending {
-        case .userSong(let song, let playlist):
-            onMoveSongToTrash?(song, playlist)
-        case .builtinSong(let song):
-            onDeleteBuiltinSong?(song)
-        case .builtinGroup(let name):
-            onHideBuiltinPlaylist?(name)
-        case .importedGroup(let name):
-            onDeleteImportedGroup?(name)
-        case .mySongsClear:
-            onClearMySongs?()
-        case .trashSong(let item):
-            onDeleteTrashItem?(item)
-        case .emptyTrash:
-            onEmptyTrash?()
-        }
-        pendingDeletion = nil
-    }
-
-    private var deleteMessage: String {
-        switch pendingDeletion {
-        case .userSong(let s, _):
-            return String(format: NSLocalizedString("将「%@」移入废纸篓？", comment: ""), s.title)
-        case .builtinSong(let s):
-            return String(format: NSLocalizedString("确定要删除「%@」吗？", comment: ""), s.title)
-        case .builtinGroup(let name):
-            return String(format: NSLocalizedString("确定要隐藏整个「%@」列表吗？可在下方菜单恢复。", comment: ""), name)
-        case .importedGroup(let name):
-            return String(format: NSLocalizedString("确定删除整个「%@」歌单及其全部歌曲吗？此操作不可恢复。", comment: ""), name)
-        case .mySongsClear:
-            return NSLocalizedString("确定清空 My Songs 中除 Demo 外的全部歌曲吗？这些歌曲会移入废纸篓，可随时恢复。", comment: "")
-        case .trashSong(let item):
-            return String(format: NSLocalizedString("确定永久删除「%@」吗？此操作不可恢复。", comment: ""), item.song.title)
-        case .emptyTrash:
-            return NSLocalizedString("确定清空废纸篓吗？其中所有歌曲将被永久删除，此操作不可恢复。", comment: "")
-        case .none:
-            return ""
-        }
-    }
-
-    /// 内置组当前是否被隐藏（隐藏后底部菜单显示“恢复”）
-    private var builtinGroupHidden: Bool {
-        guard let name = builtinPlaylistName else { return false }
-        return !playlists.contains { $0.name == name }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-
-            // 搜索框
-            HStack {
-                Image(systemName: "magnifyingglass")
-                    .foregroundColor(.secondary)
-                TextField(NSLocalizedString("搜索歌曲", comment: ""), text: $searchText)
-                    .textFieldStyle(.plain)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.gray.opacity(0.1))
-            .cornerRadius(8)
-            .padding(.horizontal, 18)
-            .padding(.bottom, 8)
-            .onAppear {
-                // 重启后默认全部收起，仅首次执行一次；运行中用户可自由展开/收起
-                guard !didInitialCollapse else { return }
-                didInitialCollapse = true
-                collapsedPlaylists = Set(playlists.map { $0.id })
-                trashCollapsed = true
-            }
-
-            Divider()
-
-            // 分组歌曲列表：每个播放列表一个可折叠分组（组标题行 + 展开后的歌曲行）
-            List(selection: $selectedSong) {
-                ForEach(visiblePlaylists, id: \.id) { playlist in
-                    PlaylistGroupHeader(
-                        name: playlist.name,
-                        count: playlist.songs.count,
-                        isExpanded: !collapsedPlaylists.contains(playlist.id)
-                    )
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                    .contentShape(Rectangle())
-                    .onTapGesture { toggleCollapse(playlist.id) }
-                    .swipeActions(edge: .trailing) {
-                        // 内置分组：左滑整组隐藏（可恢复）；
-                        // My Songs：左滑清空除 Demo 外的全部歌曲（组与 Demo 保留，歌曲进废纸篓）；
-                        // 用户导入分组：左滑整组彻底删除（不可恢复）。
-                        if isBuiltin(playlist) {
-                            Button(role: .destructive) {
-                                pendingDeletion = .builtinGroup(playlist.name)
-                                showDeleteConfirm = true
-                            } label: {
-                                Label(NSLocalizedString("隐藏列表", comment: ""), systemImage: "eye.slash")
-                            }
-                        } else if isMySongs(playlist) {
-                            if playlist.songs.count > 1 {
-                                Button(role: .destructive) {
-                                    pendingDeletion = .mySongsClear
-                                    showDeleteConfirm = true
-                                } label: {
-                                    Label(NSLocalizedString("清空", comment: ""), systemImage: "trash")
-                                }
-                            }
-                        } else if importedPlaylistNames.contains(playlist.name) {
-                            Button(role: .destructive) {
-                                pendingDeletion = .importedGroup(playlist.name)
-                                showDeleteConfirm = true
-                            } label: {
-                                Label(NSLocalizedString("删除列表", comment: ""), systemImage: "trash")
-                            }
-                        }
-                    }
-
-                    if !collapsedPlaylists.contains(playlist.id) {
-                        ForEach(filteredSongs(in: playlist), id: \.id) { song in
-                            let isForSoloist = playlist.name == forSoloistPlaylistName
-                            SongRow(song: song, isSelected: selectedSong?.id == song.id,
-                                    badge: isForSoloist
-                                        ? String(format: "%@ · %d %@",
-                                                 NSLocalizedString("和声骨架", comment: ""),
-                                                 song.measures.count,
-                                                 NSLocalizedString("小节", comment: ""))
-                                        : nil,
-                                    masterTag: isForSoloist ? forSoloistMaster[song.id] : nil)
-                                .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 0))
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    selectedSong = song
-                                }
-                                .swipeActions(edge: .trailing) {
-                                    // 内置单曲：隐藏（不进废纸篓）；My Songs 的 Demo：无删除按钮（写死不可删）；其余用户单曲：移入废纸篓
-                                    if isBuiltin(playlist) {
-                                        Button(role: .destructive) {
-                                            pendingDeletion = .builtinSong(song)
-                                            showDeleteConfirm = true
-                                        } label: {
-                                            Label(NSLocalizedString("删除", comment: ""), systemImage: "trash")
-                                        }
-                                    } else if !isDemo(song, in: playlist) {
-                                        Button(role: .destructive) {
-                                            pendingDeletion = .userSong(song, playlist)
-                                            showDeleteConfirm = true
-                                        } label: {
-                                            Label(NSLocalizedString("删除", comment: ""), systemImage: "trash")
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                }
-
-                // 废纸篓分组（独立于 playlists：不参与播放/选中，点按弹恢复，可永久删或整篓清空）
-                if !filteredTrashItems.isEmpty {
-                    PlaylistGroupHeader(
-                        name: NSLocalizedString("废纸篓", comment: ""),
-                        count: trashItems.count,
-                        isExpanded: !trashCollapsed
-                    )
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                    .contentShape(Rectangle())
-                    .onTapGesture { trashCollapsed.toggle() }
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            pendingDeletion = .emptyTrash
-                            showDeleteConfirm = true
-                        } label: {
-                            Label(NSLocalizedString("清空", comment: ""), systemImage: "trash.slash")
-                        }
-                    }
-
-                    if !trashCollapsed {
-                        ForEach(filteredTrashItems) { item in
-                            SongRow(song: item.song, isSelected: false)
-                                .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 0))
-                                .contentShape(Rectangle())
-                                .opacity(0.65)
-                                .onTapGesture {
-                                    pendingRestore = item
-                                }
-                                .swipeActions(edge: .trailing) {
-                                    Button(role: .destructive) {
-                                        pendingDeletion = .trashSong(item)
-                                        showDeleteConfirm = true
-                                    } label: {
-                                        Label(NSLocalizedString("永久删除", comment: ""), systemImage: "trash")
-                                    }
-                                }
-                        }
-                    }
-                }
-            }
-            .listStyle(.plain)
-            .alert(
-                NSLocalizedString("删除", comment: ""),
-                isPresented: $showDeleteConfirm
-            ) {
-                Button(NSLocalizedString("取消", comment: ""), role: .cancel) {
-                    pendingDeletion = nil
-                }
-                Button(NSLocalizedString("删除", comment: ""), role: .destructive) {
-                    confirmDeletion()
-                }
-            } message: {
-                Text(deleteMessage)
-            }
-            // 废纸篓单曲：点按弹“恢复到初始列表”确认
-            .alert(
-                NSLocalizedString("恢复", comment: ""),
-                isPresented: Binding(
-                    get: { pendingRestore != nil },
-                    set: { if !$0 { pendingRestore = nil } }
-                )
-            ) {
-                Button(NSLocalizedString("取消", comment: ""), role: .cancel) {
-                    pendingRestore = nil
-                }
-                Button(NSLocalizedString("恢复", comment: "")) {
-                    if let item = pendingRestore { onRestoreTrashItem?(item) }
-                    pendingRestore = nil
-                }
-            } message: {
-                Text(NSLocalizedString("您想将它恢复到初始播放列表吗？", comment: ""))
-            }
-
-            Divider()
-
-            // 底部操作栏（用原生 Menu：无需维护 isPresented 开关，每次点击都由系统直接弹出，
-            // 规避 confirmationDialog 在导入引发重绘后开关/锚点失效、第二次点击无反应的问题）
-            HStack {
-                Menu {
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        onImportFromFile()
-                    } label: {
-                        Label(NSLocalizedString("从文件导入", comment: ""), systemImage: "folder")
-                    }
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        onImportFromLink()
-                    } label: {
-                        Label(NSLocalizedString("从链接导入", comment: ""), systemImage: "link")
-                    }
-                    // 内置组被隐藏后，在此恢复（仅菜单项，不改变底部栏布局与尺寸）
-                    if builtinGroupHidden {
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            onRestoreBuiltinPlaylist?()
-                        } label: {
-                            Label(NSLocalizedString("恢复经典爵士", comment: ""), systemImage: "arrow.uturn.backward")
-                        }
-                    }
-                } label: {
-                    Label(NSLocalizedString("导入曲谱", comment: ""), systemImage: "square.and.arrow.down")
-                        .font(.caption)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-        }
-        .background(Color(.systemBackground))
-    }
-}
-
-// MARK: - 播放列表分组标题行（组名 + 数量 + 右侧展开箭头）
-struct PlaylistGroupHeader: View {
-    let name: String
-    let count: Int
-    let isExpanded: Bool
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(.secondary)
-                .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                .animation(.easeInOut(duration: 0.15), value: isExpanded)
-                .frame(width: 12)
-            Text(name)
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(.primary)
-            Text("· \(count)")
-                .font(.caption)
-                .foregroundColor(.secondary)
-            Spacer()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color.gray.opacity(0.08))
-    }
-}
-
-// MARK: - 歌曲行视图
-struct SongRow: View {
-    let song: JazzSong
-    let isSelected: Bool
-    var badge: String? = nil   // 可选骨架标注；默认 nil，现有全部调用零影响
-    var masterTag: String? = nil   // 可选大师名（For Soloist 区分同名版本）；默认 nil 零影响
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(song.title)
-                        .font(.subheadline)
-                        .fontWeight(isSelected ? .bold : .regular)
-                    if let masterTag = masterTag {
-                        // 大师名小胶囊：同名曲（如两位大师的 Now's The Time）一眼可分
-                        Text(masterTag)
-                            .font(.system(size: 9, weight: .medium))
-                            .foregroundColor(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.14), in: Capsule())
-                    }
-                    if song.hasMixedTimeSignature {
-                        Text("⚠️")
-                            .font(.caption2)
-                            .foregroundColor(.orange)
-                    }
-                }
-                if let badge = badge {
-                    // 骨架标注：保留真实作曲家，另起一行显示 Harmonic Skeleton · N bars
-                    if !song.composer.isEmpty {
-                        Text(song.composer)
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                    }
-                    Text(badge)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                } else if !song.composer.isEmpty {
-                    Text("\(song.composer) · \(song.style)")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
-            }
-            
-            Spacer()
-            
-            Text("\(song.tempo)")
-                .font(.caption2)
-                .foregroundColor(.secondary)
-                .monospacedDigit()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(isSelected ? Color.blue.opacity(0.1) : Color.clear)
-        .contentShape(Rectangle())
-    }
-}
-
-// MARK: - ⚙️ 设置面板视图
-struct SettingsView: View {
-    @Binding var lowNoteMidi: Int
-    @Binding var highNoteMidi: Int
-    
-    @Environment(\.dismiss) private var dismiss
-    
-    var body: some View {
-        NavigationStack {
-            Form {
-                Text(NSLocalizedString("算法选择已移动至顶部工具栏", comment: ""))
-                    .foregroundColor(.secondary)
-                
-                Section(NSLocalizedString("音域范围", comment: "")) {
-                    VStack(spacing:8) {
-                        HStack {
-                            Text(NSLocalizedString("最低音 MIDI:", comment: "") + " \(lowNoteMidi)")
-                            Spacer()
-                            Text(NSLocalizedString("最高音 MIDI:", comment: "") + " \(highNoteMidi)")
-                        }
-                        PianoRangeView(lowMidi: lowNoteMidi, highMidi: highNoteMidi)
-                    }
-                }
-            }
-            .navigationTitle(NSLocalizedString("⚙️ 即兴参数设置", comment: ""))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(NSLocalizedString("完成", comment: "")) {
-                        dismiss()
-                    }
-                    .bold()
-                }
-            }
-        }
-    }
-}
-
-// MARK: - MIDI 转音名辅助函数
-private func midiToNoteName(_ midi: Int) -> String {
-    let noteNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
-    let octave = (midi / 12) - 1
-    let noteIndex = midi % 12
-    return "\(noteNames[noteIndex])\(octave)"
-}
-
-// MARK: - 🎹 钢琴音域可视化组件
-struct PianoRangeView: View {
-    let lowMidi: Int
-    let highMidi: Int
-    
-    // 显示的键盘范围（C2 到 C7，共 5 个八度）
-    private let displayStart = 36  // C2
-    private let displayEnd = 84    // C6
-    
-    var body: some View {
-        GeometryReader { geometry in
-            let whiteKeyCount = numberOfWhiteKeys(from: displayStart, to: displayEnd)
-            let whiteKeyWidth = geometry.size.width / CGFloat(whiteKeyCount)
-            let whiteKeyHeight = geometry.size.height
-            
-            ZStack(alignment: .topLeading) {
-                // 白键
-                HStack(spacing: 1) {
-                    ForEach(displayStart...displayEnd, id: \.self) { midi in
-                        if isWhiteKey(midi) {
-                            let isInRange = midi >= lowMidi && midi <= highMidi
-                            Rectangle()
-                                .fill(isInRange ? Color.blue.opacity(0.3) : Color.white)
-                                .border(Color.gray.opacity(0.3), width: 0.5)
-                        }
-                    }
-                }
-                
-                // 黑键（覆盖在白键上面）
-                HStack(spacing: 0) {
-                    ForEach(displayStart...displayEnd, id: \.self) { midi in
-                        if !isWhiteKey(midi) {
-                            let isInRange = midi >= lowMidi && midi <= highMidi
-                            let blackKeyWidth = whiteKeyWidth * 0.6
-                            let blackKeyHeight = whiteKeyHeight * 0.6
-                            
-                            Rectangle()
-                                .fill(isInRange ? Color.blue.opacity(0.7) : Color.black)
-                                .frame(width: blackKeyWidth, height: blackKeyHeight)
-                                .offset(x: -blackKeyWidth / 2)
-                        } else {
-                            Spacer()
-                                .frame(width: whiteKeyWidth - 1)
-                        }
-                    }
-                }
-            }
-        }
-        .background(Color.gray.opacity(0.1))
-        .cornerRadius(4)
-    }
-    
-    // 判断是否是白键
-    private func isWhiteKey(_ midi: Int) -> Bool {
-        let note = midi % 12
-        return [0, 2, 4, 5, 7, 9, 11].contains(note)
-    }
-    
-    // 计算白键数量
-    private func numberOfWhiteKeys(from: Int, to: Int) -> Int {
-        var count = 0
-        for midi in from...to {
-            if isWhiteKey(midi) {
-                count += 1
-            }
-        }
-        return count
-    }
-}
-// MARK: - 📥 导入弹窗视图（侦探版）
-struct ImportPlaylistView: View {
-    @Environment(\.dismiss) var dismiss
-    @State private var clipboardInfo: String = NSLocalizedString("点下方按钮检测剪贴板", comment: "")
-    @State private var isDetecting = false
-    @State private var parsedSongs: [JazzSong] = []
-    @State private var playlistName = NSLocalizedString("导入的歌单", comment: "")
-    @State private var errorMessage = ""
-    
-    var onImport: (String, [JazzSong]) -> Void
-    
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    // 加载中
-                    if isDetecting {
-                        ProgressView(NSLocalizedString("正在检测剪贴板...", comment: ""))
-                            .padding(.top, 40)
-                    }
-                    
-                    // 错误提示
-                    if !errorMessage.isEmpty {
-                        Text(errorMessage)
-                            .font(.subheadline)
-                            .foregroundColor(.red)
-                            .padding(.horizontal)
-                            .padding(.top, 20)
-                    }
-                    
-                    // 未检测到歌曲
-                    if !isDetecting && parsedSongs.isEmpty && errorMessage.isEmpty {
-                        VStack(spacing: 12) {
-                            Image(systemName: "doc.on.clipboard")
-                                .font(.system(size: 40))
-                                .foregroundColor(.gray)
-                            Text(NSLocalizedString("剪贴板中没有找到 iReal Pro 乐谱", comment: ""))
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-                            Text(NSLocalizedString("请先在 iReal Pro 中复制乐谱，再回到这里", comment: ""))
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                        .padding(.top, 40)
-                    }
-                    
-                    // 解析结果
-                    if !parsedSongs.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                Text(NSLocalizedString("✅ 解析成功", comment: ""))
-                                    .font(.headline)
-                                    .fontWeight(.semibold)
-                                    .foregroundColor(.green)
-                                Spacer()
-                                Text("\(parsedSongs.count) \(NSLocalizedString("首歌", comment: ""))")
-                                    .font(.subheadline)
-                                    .foregroundColor(.green)
-                            }
-                            
-                            // 仅多首才需要歌单名；单曲统一进 My Songs，不显示名称框
-                            if parsedSongs.count > 1 {
-                                TextField(NSLocalizedString("歌单名称", comment: ""), text: $playlistName)
-                                    .textFieldStyle(.roundedBorder)
-                            }
-                            
-                            VStack(spacing: 0) {
-                                ForEach(parsedSongs.prefix(5), id: \.id) { song in
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(song.title)
-                                            .font(.subheadline)
-                                        Text("\(song.composer) · \(song.measures.count) \(NSLocalizedString("小节", comment: ""))")
-                                            .font(.caption)
-                                            .foregroundColor(.secondary)
-                                    }
-                                    .padding(.vertical, 8)
-                                    .padding(.horizontal)
-                                    
-                                    Divider().padding(.leading)
-                                }
-                            }
-                            .background(Color(.systemGray6))
-                            .cornerRadius(8)
-                        }
-                        .padding(.horizontal)
-                        
-                        Button(action: {
-                            onImport(playlistName, parsedSongs)
-                            dismiss()
-                        }) {
-                            HStack {
-                                Spacer()
-                                Text(NSLocalizedString("确认导入", comment: ""))
-                                    .fontWeight(.bold)
-                                Spacer()
-                            }
-                            .padding(.vertical, 14)
-                            .background(Color.green)
-                            .foregroundColor(.white)
-                            .cornerRadius(12)
-                        }
-                        .padding(.horizontal)
-                    }
-                    
-                    Spacer()
-                }
-                .padding(.top, 20)
-            }
-            .background(Color(.systemBackground))
-            .navigationTitle(NSLocalizedString("导入乐谱", comment: ""))
-            .navigationBarTitleDisplayMode(.inline)
-            .onAppear {
-                detectClipboard()
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(NSLocalizedString("取消", comment: "")) {
-                        dismiss()
-                    }
-                }
-            }
-        }
-    }
-    
-    private func detectClipboard() {
-        isDetecting = true
-        errorMessage = ""
-        parsedSongs = []
-        
-        let pasteboard = UIPasteboard.general
-        var infoLines: [String] = []
-        // 只对第一个识别到的 iRealPro 链接解析一次，避免 string/url/data 三条路径重复解析
-        var handledLink: String? = nil
-        
-        // 1. 基本信息
-        infoLines.append("📋 剪贴板项目数：\(pasteboard.items.count)")
-        infoLines.append("")
-        
-        // 2. 遍历所有项目
-        for (index, item) in pasteboard.items.enumerated() {
-            infoLines.append("--- 项目 \(index + 1) ---")
-            
-            let typeNames = item.keys.map { String($0) }
-            infoLines.append("类型列表：\(typeNames.joined(separator: ", "))")
-            infoLines.append("")
-            
-            // 3. 尝试读取各种常见格式
-            // 尝试纯文本
-            if let text = pasteboard.string {
-                infoLines.append("📝 纯文本：\(text.prefix(100))")
-                infoLines.append("   总长度：\(text.count)")
-                infoLines.append("")
-                
-                // 如果看起来像 iReal Pro 链接，直接尝试解析
-                if text.hasPrefix("irealb://") || text.hasPrefix("irealbook://") {
-                    infoLines.append("✅ 检测到 iReal Pro 链接，尝试解析...")
-                    if handledLink == nil { handledLink = text }
-                }
-            }
-            
-            // 尝试 URL
-            if let url = pasteboard.url {
-                infoLines.append("🔗 URL：\(url.absoluteString)")
-                infoLines.append("")
-                
-                if url.absoluteString.hasPrefix("irealb://") || url.absoluteString.hasPrefix("irealbook://") {
-                    infoLines.append("✅ 检测到 iReal Pro URL，尝试解析...")
-                    if handledLink == nil { handledLink = url.absoluteString }
-                }
-            }
-            
-            // 4. 遍历所有类型，看看能不能读出字符串
-            for typeName in typeNames {
-                if let value = pasteboard.value(forPasteboardType: typeName) {
-                    infoLines.append("📦 类型 [\(typeName)]：\(Swift.type(of: value))")
-                    
-                    // 如果是 Data，试试转成字符串
-                    if let data = value as? Data {
-                        if let str = String(data: data, encoding: .utf8) {
-                            infoLines.append("   转 UTF8 字符串：\(str.prefix(80))")
-                            
-                            if str.hasPrefix("irealb://") || str.hasPrefix("irealbook://") {
-                                infoLines.append("   ✅ 这是 iReal Pro 链接！")
-                                if handledLink == nil { handledLink = str }
-                            }
-                        } else {
-                            infoLines.append("   数据长度：\(data.count) 字节")
-                        }
-                    }
-                    // 如果是字符串，直接显示
-                    else if let str = value as? String {
-                        infoLines.append("   内容：\(str.prefix(80))")
-                    }
-                }
-            }
-            
-            infoLines.append("")
-        }
-        
-        clipboardInfo = infoLines.joined(separator: "\n")
-        // 找到链接：保持转圈，交给后台 tryParse，解析完成后再关闭；没找到：立即关闭并显示空状态
-        if let link = handledLink {
-            tryParse(link)
-        } else {
-            isDetecting = false
-        }
-    }
-    
-    private func tryParse(_ urlString: String) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            let parsed = IRealProParser.parsePlaylist(url: urlString)
-            
-            DispatchQueue.main.async {
-                if !parsed.isEmpty {
-                    parsedSongs = parsed.map { IRealProParser.toJazzSong($0) }
-                    // 单曲统一进 My Songs（不使用歌单名）；多首保持默认歌单名，由用户在下方编辑
-                    clipboardInfo += "\n🎉 解析成功！找到 \(parsed.count) 首歌"
-                } else {
-                    clipboardInfo += "\n❌ 解析失败，没有找到歌曲"
-                }
-                // 后台解析到此结束（无论成败），关闭「正在检测剪贴板...」转圈
-                isDetecting = false
-            }
-        }
-    }
-}
-// MARK: - 🎹 钢琴键盘视图（支持音域范围拖动调整）
-struct PianoKeyboardView: View {
-    let activeNotes: Set<Int>          // 当前高亮的 MIDI 音符编号
-    @Binding var lowNoteMidi: Int      // 音域下限（可拖动调整）
-    @Binding var highNoteMidi: Int     // 音域上限（可拖动调整）
-    
-    // 88键钢琴范围：A0 (MIDI 21) 到 C8 (MIDI 108)
-    private let startMidi = 21
-    private let endMidi = 108
-    
-    // 最小音域间距（1个八度 = 12个半音）
-    private let minRange = 12
-    
-    // 拖动状态
-    @State private var isDragging = false
-    @State private var draggingEdge: DraggingEdge? = nil
-    
-    private enum DraggingEdge {
-        case low
-        case high
-    }
-    
-    var body: some View {
-        GeometryReader { geometry in
-            let totalWhiteKeys = whiteKeyMidis.count
-            let whiteKeyWidth = geometry.size.width / CGFloat(totalWhiteKeys)
-            let blackKeyWidth = whiteKeyWidth * 0.62
-            let blackKeyHeight = geometry.size.height * 0.62
-            
-            ZStack(alignment: .topLeading) {
-                // 白键层
-                HStack(spacing: 0) {
-                    ForEach(whiteKeyMidis, id: \.self) { midi in
-                        // 修改ZStack内布局，把C音标记从顶部改到底部、红条上方
-                        ZStack(alignment: .bottom) {
-                            Rectangle()
-                                .fill(whiteKeyColor(for: midi))
-                            Rectangle()
-                                .stroke(Color.gray.opacity(0.4), lineWidth: 0.5)
-                            
-                            // C音音高标记：放在底部红条上方，避开黑键遮挡
-                            if midi % 12 == 0 {
-                                VStack(spacing: 2) {
-                                    Spacer()
-                                    Text(midiToNoteName(midi))
-                                        .font(.system(size: 9, weight: midi == 60 ? .bold : .regular))
-                                        .foregroundColor(midi == 60 ? .orange : .gray)
-                                }
-                                .padding(.bottom, 14) // 给下方红条留出空间
-                            }
-                            
-                            // 端点红色标记条（最底部）
-                            if midi == lowNoteMidi || midi == highNoteMidi {
-                                Rectangle()
-                                    .fill(Color.red)
-                                    .frame(height: 10)
-                                    .padding(.bottom, 2)
-                            }
-                        }
-                        .frame(width: whiteKeyWidth, height: geometry.size.height)
-                    }
-                }
-                
-                // 音域范围半透明填充层
-                rangeFillView(whiteKeyWidth: whiteKeyWidth, height: geometry.size.height)
-                
-                // 黑键层
-                ForEach(blackKeyMidis, id: \.self) { midi in
-                    let whiteKeysBefore = numberOfWhiteKeys(from: startMidi, to: midi - 1)
-                    let xPosition = CGFloat(whiteKeysBefore) * whiteKeyWidth - blackKeyWidth / 2
-                    
-                    ZStack(alignment: .bottom) {
-                        Rectangle()
-                            .fill(blackKeyColor(for: midi))
-                        
-                        RoundedRectangle(cornerRadius: 2)
-                            .stroke(Color.gray.opacity(0.3), lineWidth: 0.5)
-                        
-                        // 黑键上的端点标记
-                        if midi == lowNoteMidi || midi == highNoteMidi {
-                            Rectangle()
-                                .fill(Color.red)
-                                .frame(height: 8)
-                                .padding(.bottom, 2)
-                        }
-                    }
-                    .frame(width: blackKeyWidth, height: blackKeyHeight)
-                    .offset(x: xPosition)
-                }
-                
-                // 拖动时的浮动音高标签
-                if isDragging, let edge = draggingEdge {
-                    let labelMidi = edge == .low ? lowNoteMidi : highNoteMidi
-                    let centerX = xCenterFor(midi: labelMidi, whiteKeyWidth: whiteKeyWidth)
-                    
-                    VStack(spacing: 2) {
-                        Text(midiToNoteName(labelMidi))
-                            .font(.caption2)
-                            .fontWeight(.bold)
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color.red)
-                            .cornerRadius(8)
-                        
-                        Image(systemName: "arrowtriangle.down.fill")
-                            .font(.system(size: 10))
-                            .foregroundColor(.red)
-                    }
-                    .offset(x: centerX - 25, y: -38)
-                    .animation(.interactiveSpring(response: 0.15), value: centerX)
-                }
-                
-                // 手势识别层（长按 + 拖动）
-                Color.clear
-                    .contentShape(Rectangle())
-                    .gesture(
-                        LongPressGesture(minimumDuration: 0.25)
-                            .sequenced(before: DragGesture(minimumDistance: 0))
-                            .onChanged { value in
-                                switch value {
-                                case .first(true):
-                                    break  // 长按触发中
-                                case .second(true, let drag):
-                                    if let drag = drag {
-                                        handleDragChange(
-                                            value: drag,
-                                            whiteKeyWidth: whiteKeyWidth
-                                        )
-                                    }
-                                default:
-                                    break
-                                }
-                            }
-                            .onEnded { _ in
-                                handleDragEnd()
-                            }
-                    )
-            }
-        }
-        .frame(height: 100)
-        .background(Color(.systemGray4))
-        .cornerRadius(4)
-    }
-    
-    // MARK: - 音域范围填充视图
-    private func rangeFillView(whiteKeyWidth: CGFloat, height: CGFloat) -> some View {
-        let startX = xStartFor(midi: lowNoteMidi, whiteKeyWidth: whiteKeyWidth)
-        let endX = xEndFor(midi: highNoteMidi, whiteKeyWidth: whiteKeyWidth)
-        
-        return Rectangle()
-            .fill(Color.red.opacity(0.12))
-            .frame(width: endX - startX, height: height)
-            .offset(x: startX)
-    }
-    
-    // MARK: - 颜色计算
-    private func whiteKeyColor(for midi: Int) -> Color {
-        if activeNotes.contains(midi) {
-            return Color(red: 0.2, green: 0.6, blue: 1.0)
-        }
-        if midi == 60 { // 中央C 特殊标记色（淡橙）
-            return Color.orange.opacity(0.15)
-        }
-        return .white
-    }
-    
-    private func blackKeyColor(for midi: Int) -> Color {
-        if activeNotes.contains(midi) {
-            return Color(red: 0.2, green: 0.6, blue: 1.0)
-        }
-        return .black
-    }
-    
-    // MARK: - 手势处理
-    private func handleDragChange(value: DragGesture.Value, whiteKeyWidth: CGFloat) {
-        let location = value.location
-        
-        // 首次进入拖动：确定拖动的是哪一端
-        if !isDragging {
-            let lowCenter = xCenterFor(midi: lowNoteMidi, whiteKeyWidth: whiteKeyWidth)
-            let highCenter = xCenterFor(midi: highNoteMidi, whiteKeyWidth: whiteKeyWidth)
-            
-            let distanceToLow = abs(location.x - lowCenter)
-            let distanceToHigh = abs(location.x - highCenter)
-            
-            // 判定阈值：2个白键宽度内才算点中端点
-            let threshold = whiteKeyWidth * 2.0
-            
-            if distanceToLow < threshold && distanceToLow <= distanceToHigh {
-                draggingEdge = .low
-                isDragging = true
-                triggerImpactHaptic(.medium)
-            } else if distanceToHigh < threshold {
-                draggingEdge = .high
-                isDragging = true
-                triggerImpactHaptic(.medium)
-            } else {
-                // 长按位置不在端点附近，不进入拖动
-                return
-            }
-        }
-        
-        // 拖动中：更新音高
-        guard isDragging, let edge = draggingEdge else { return }
-        
-        let touchedMidi = midiAt(x: location.x, whiteKeyWidth: whiteKeyWidth)
-        let clampedMidi = max(startMidi, min(endMidi, touchedMidi))
-        
-        if edge == .low {
-            // 最低音不能超过最高音减最小间距
-            let newLow = min(clampedMidi, highNoteMidi - minRange)
-            if newLow != lowNoteMidi {
-                lowNoteMidi = newLow
-                triggerSelectionHaptic()
-            }
-        } else {
-            // 最高音不能低于最低音加最小间距
-            let newHigh = max(clampedMidi, lowNoteMidi + minRange)
-            if newHigh != highNoteMidi {
-                highNoteMidi = newHigh
-                triggerSelectionHaptic()
-            }
-        }
-    }
-    
-    private func handleDragEnd() {
-        if isDragging {
-            triggerImpactHaptic(.light)
-        }
-        isDragging = false
-        draggingEdge = nil
-    }
-    
-    // MARK: - 触觉反馈
-    private func triggerImpactHaptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
-        let generator = UIImpactFeedbackGenerator(style: style)
-        generator.impactOccurred()
-    }
-    
-    private func triggerSelectionHaptic() {
-        let generator = UISelectionFeedbackGenerator()
-        generator.selectionChanged()
-    }
-    
-    // MARK: - 位置计算
-    private func xStartFor(midi: Int, whiteKeyWidth: CGFloat) -> CGFloat {
-        if isWhiteKey(midi) {
-            let whiteKeysBefore = numberOfWhiteKeys(from: startMidi, to: midi - 1)
-            return CGFloat(whiteKeysBefore) * whiteKeyWidth
-        } else {
-            // 黑键：起始位置为前一个白键的起始加上偏移
-            let whiteKeysBefore = numberOfWhiteKeys(from: startMidi, to: midi - 1)
-            let blackKeyWidth = whiteKeyWidth * 0.62
-            return CGFloat(whiteKeysBefore) * whiteKeyWidth - blackKeyWidth / 2
-        }
-    }
-    
-    private func xEndFor(midi: Int, whiteKeyWidth: CGFloat) -> CGFloat {
-        if isWhiteKey(midi) {
-            let whiteKeysBefore = numberOfWhiteKeys(from: startMidi, to: midi)
-            return CGFloat(whiteKeysBefore) * whiteKeyWidth
-        } else {
-            let whiteKeysBefore = numberOfWhiteKeys(from: startMidi, to: midi - 1)
-            let blackKeyWidth = whiteKeyWidth * 0.62
-            return CGFloat(whiteKeysBefore) * whiteKeyWidth + blackKeyWidth / 2
-        }
-    }
-    
-    private func xCenterFor(midi: Int, whiteKeyWidth: CGFloat) -> CGFloat {
-        (xStartFor(midi: midi, whiteKeyWidth: whiteKeyWidth) +
-         xEndFor(midi: midi, whiteKeyWidth: whiteKeyWidth)) / 2
-    }
-    
-    /// 根据 x 坐标计算对应的 MIDI 音高（支持黑白键）
-    private func midiAt(x: CGFloat, whiteKeyWidth: CGFloat) -> Int {
-        let whiteKeys = whiteKeyMidis
-        let whiteKeyIndex = Int(x / whiteKeyWidth)
-        
-        guard whiteKeyIndex >= 0 else { return startMidi }
-        guard whiteKeyIndex < whiteKeys.count else { return endMidi }
-        
-        let whiteMidi = whiteKeys[whiteKeyIndex]
-        let offsetInWhiteKey = x - CGFloat(whiteKeyIndex) * whiteKeyWidth
-        let blackKeyWidth = whiteKeyWidth * 0.62
-        
-        // 检查左侧黑键区域
-        if offsetInWhiteKey < blackKeyWidth / 2 && whiteKeyIndex > 0 {
-            let prevWhiteMidi = whiteKeys[whiteKeyIndex - 1]
-            // 如果两个白键相差2个半音（全音），中间有黑键
-            if whiteMidi - prevWhiteMidi == 2 {
-                return prevWhiteMidi + 1
-            }
-        }
-        
-        // 检查右侧黑键区域
-        if offsetInWhiteKey > whiteKeyWidth - blackKeyWidth / 2 && whiteKeyIndex < whiteKeys.count - 1 {
-            let nextWhiteMidi = whiteKeys[whiteKeyIndex + 1]
-            if nextWhiteMidi - whiteMidi == 2 {
-                return whiteMidi + 1
-            }
-        }
-        
-        return whiteMidi
-    }
-    
-    // MARK: - 辅助函数
-    private var whiteKeyMidis: [Int] {
-        (startMidi...endMidi).filter { isWhiteKey($0) }
-    }
-    
-    private var blackKeyMidis: [Int] {
-        (startMidi...endMidi).filter { !isWhiteKey($0) }
-    }
-    
-    private func isWhiteKey(_ midi: Int) -> Bool {
-        let note = midi % 12
-        return [0, 2, 4, 5, 7, 9, 11].contains(note)
-    }
-    
-    private func numberOfWhiteKeys(from start: Int, to end: Int) -> Int {
-        var count = 0
-        for midi in start...end {
-            if isWhiteKey(midi) {
-                count += 1
-            }
-        }
-        return count
-    }
-}
-// MARK: - 转调辅助函数
-private extension ContentView {
+private extension PhoneRootView {
     
     /// 判断是否为升号调（决定和弦根音用升号还是降号拼写）
     static func isSharpKey(_ key: String) -> Bool {
@@ -5676,7 +4299,7 @@ private func vexFlowTicks(for encodedDuration: String) -> Double {
     return baseTicks
 }
 
-private extension ContentView {
+private extension PhoneRootView {
     // MARK: - terminalType → MusicTheoryTag 映射 (GrammarNoteConverter 透传链路)
     func tagFromTerminalType(_ raw: String?) -> MusicTheoryTag {
         guard let raw = raw else { return .colorTone }
@@ -5762,816 +4385,3 @@ func isStepwiseApproach(_ appPitch: Int, _ targetPitch: Int) -> Bool {
 }
 
 // MARK: - 🌟 倚音预处理专属数据结构
-struct EnrichedNote {
-    var midiPitch: Int
-    var durationSlots: Int
-    var isRest: Bool { midiPitch < 0 }
-    var gracePitches: [Int]
-    var isTieStart: Bool = false // 🌟 新增：网格量化后生成的延音线起点
-    var isTieEnd: Bool = false   // 🌟 新增：网格量化后生成的延音线终点
-    var terminalType: String? = nil  // 透传自 PhysicalNote，供符头分色
-}
-
-// MARK: - 🌟 网格量化与强拍切割引擎 (Grid Quantizer)
-struct GridQuantizer {
-    static let standardSlots = [480, 360, 240, 180, 120, 90, 60, 30]
-    static let tupletSlots = [320, 160, 96, 80, 72, 48, 40, 24, 20, 10]  // 10 = 32分三连音 (15*2/3)
-
-    // MARK: - 🐛 野值调试 (Wild Value Detection)
-    // 合法时值 = 15 的倍数 OR 在 tupletSlots 中；其余均为"野值"
-    #if DEBUG
-    static let debugWildValues = true
-    #else
-    static let debugWildValues = false
-    #endif
-
-    static func _dbg_isLegalDuration(_ dur: Int) -> Bool {
-        if dur <= 0 { return true } // 0/负值会被后续 removeAll 清理，不算野值
-        if dur % 15 == 0 { return true }
-        return tupletSlots.contains(dur)
-    }
-
-    /// 将原始时值映射到目标网格的对应时值（BGL 回退机制用）
-    /// - Parameters:
-    ///   - dur: 原始时值（slots）
-    ///   - grid: 目标网格类型 ("triplet" / "quint" / "straight")
-    /// - Returns: 映射后的时值
-    private static func projectDuration(_ dur: Int, to grid: String) -> Int {
-        switch grid {
-        case "triplet":
-            switch dur {
-            case 15: return 20    // 32分 → 16分三连音
-            case 24: return 20    // 16分五连音 → 16分三连音
-            case 30: return 40    // 16分 → 8分三连音
-            case 48: return 40    // 8分五连音 → 8分三连音
-            case 60: return 40    // 8分 → 8分三连音
-            case 72: return 80    // 附点8分五连音 → 4分三连音
-            case 90: return 80    // 附点8分 → 4分三连音
-            case 96: return 80    // 4分五连音 → 4分三连音
-            default: return dur
-            }
-        case "quint":
-            switch dur {
-            case 15: return 24    // 32分 → 16分五连音
-            case 20: return 24    // 16分三连音 → 16分五连音
-            case 30: return 48    // 16分 → 8分五连音
-            case 40: return 48    // 8分三连音 → 8分五连音
-            case 60: return 48    // 8分 → 8分五连音
-            case 80: return 96    // 4分三连音 → 4分五连音
-            case 90: return 96    // 附点8分 → 4分五连音
-            default: return dur
-            }
-        default: // straight
-            switch dur {
-            case 20: return 30    // 16分三连音 → 16分
-            case 24: return 30    // 16分五连音 → 16分
-            case 40: return 30    // 8分三连音 → 16分
-            case 48: return 60    // 8分五连音 → 8分
-            case 80: return 60    // 4分三连音 → 8分
-            case 96: return 90    // 4分五连音 → 附点8分
-            default: return dur
-            }
-        }
-    }
-
-    static func _dbg_checkWildValues(_ label: String, _ notes: [EnrichedNote]) {
-        guard debugWildValues else { return }
-        for (i, n) in notes.enumerated() {
-            if !_dbg_isLegalDuration(n.durationSlots) {
-                let prev = i > 0 ? "prev=\(notes[i-1].durationSlots)" : "prev=nil"
-                let next = i < notes.count-1 ? "next=\(notes[i+1].durationSlots)" : "next=nil"
-                dprint("🐛 [WILD] \(label) 音符[\(i)] pitch=\(n.midiPitch) dur=\(n.durationSlots) (\(prev), \(next))")
-            }
-        }
-    }
-
-    static func _dbg_checkWildValuesTuples(_ label: String, _ notes: [(pitch: Int, start: Int, end: Int, graces: [Int], origTieStart: Bool, origTieEnd: Bool, terminalType: String?)]) {
-        guard debugWildValues else { return }
-        for (i, n) in notes.enumerated() {
-            let dur = n.end - n.start
-            if !_dbg_isLegalDuration(dur) {
-                let prev = i > 0 ? "prev=\(notes[i-1].end - notes[i-1].start)" : "prev=nil"
-                let next = i < notes.count-1 ? "next=\(notes[i+1].end - notes[i+1].start)" : "next=nil"
-                dprint("🐛 [WILD] \(label) 音符[\(i)] pitch=\(n.pitch) dur=\(dur) (\(prev), \(next))")
-            }
-        }
-    }
-    
-    /// 量化后兜底：合并在强拍切割中被打散的相邻同音碎片
-    static func mergeAdjacentEnriched(_ notes: [EnrichedNote]) -> [EnrichedNote] {
-        guard notes.count > 1 else { return notes }
-        var result: [EnrichedNote] = []
-        for note in notes {
-            guard let last = result.last,
-                  last.midiPitch == note.midiPitch,
-                  last.midiPitch >= 0 else {
-                result.append(note); continue
-            }
-
-            if last.durationSlots == note.durationSlots {
-                // 等长 → 合并
-                let merged = EnrichedNote(
-                    midiPitch:     last.midiPitch,
-                    durationSlots: last.durationSlots + note.durationSlots,
-                    gracePitches:  last.gracePitches + note.gracePitches,
-                    isTieStart:    note.isTieStart,  // 取后音的（指向下一个音），前音→后音内部消化
-                    isTieEnd:      last.isTieEnd,    // 取前音的（来自前一个音），后音←前音内部消化
-                    terminalType:  note.terminalType ?? last.terminalType
-                )
-                result[result.count - 1] = merged
-            } else {
-                // 不等长 → 标记延音线
-                result[result.count - 1].isTieStart = true
-                var tiedNote = note
-                tiedNote.isTieEnd = true
-                result.append(tiedNote)
-            }
-        }
-        return result
-    }
-    
-    // MARK: - 跨拍附点音符拆分——确保乐谱规范性
-    static func splitCrossBeatDots(_ notes: [EnrichedNote], beatSize: Int) -> [EnrichedNote] {
-        var output: [EnrichedNote] = []
-        var pos = 0
-        
-        for note in notes {
-            let dur = note.durationSlots
-            let offset = pos % beatSize
-            let startsOnBeat = offset == 0
-            let crossesBeat = offset + dur > beatSize
-            let shouldSplit = !startsOnBeat && crossesBeat
-            
-            if !shouldSplit {
-                output.append(note)
-                pos += dur
-                continue
-            }
-            
-            let origStart = note.isTieStart
-            let origEnd = note.isTieEnd
-            let isRest = note.midiPitch < 0
-            var remaining = dur
-            var fragOffset = offset
-            var fragments: [(dur: Int, tieStart: Bool, tieEnd: Bool)] = []
-            
-            while remaining > 0 {
-                let chunk = beatSize - fragOffset
-                if remaining <= chunk {
-                    fragments.append((remaining, false, false))
-                    remaining = 0
-                } else {
-                    fragments.append((chunk, false, false))
-                    remaining -= chunk
-                    fragOffset = 0
-                }
-            }
-            
-            let fst = 0, lst = fragments.count - 1
-            fragments[fst].tieEnd   = isRest ? false : origEnd
-            fragments[fst].tieStart = isRest ? false : true
-            fragments[lst].tieEnd   = isRest ? false : true
-            fragments[lst].tieStart = isRest ? false : origStart
-            if lst > 1 {
-                for i in 1..<lst {
-                    fragments[i].tieEnd   = isRest ? false : true
-                    fragments[i].tieStart = isRest ? false : true
-                }
-            }
-            
-            for (i, f) in fragments.enumerated() {
-                output.append(EnrichedNote(
-                    midiPitch: note.midiPitch,
-                    durationSlots: f.dur,
-                    gracePitches: i == 0 ? note.gracePitches : [],
-                    isTieStart: f.tieStart,
-                    isTieEnd: f.tieEnd,
-                    terminalType: note.terminalType
-                ))
-            }
-            
-            pos += dur
-        }
-        
-        return output
-    }
-
-    // ============================================================
-    // ⚠️ 调试探针：TIE BUG 追踪（保留备用）
-    // 作用：检测到跨小节 tie 异常时，打印详细的步骤日志，方便调试
-    // 状态：正常情况下完全不执行，不影响性能
-    // 触发条件：hasPendingTie=true 且 第一个音符是休止符（极低概率 < 5%）
-    // 注意：这是调试用的临时代码，不是业务逻辑
-    // ============================================================
-    static func quantize(notes: [EnrichedNote], profile: MetreProfile, hasPendingTie: Bool = false,
-                         isFaithful: Bool = false) -> [EnrichedNote] {
-        // hasPendingTie：调试用，标记上一小节是否有未完成的跨小节 tie，用于触发调试日志
-        let debugMode = hasPendingTie && (notes.first?.isRest ?? false)
-        if debugMode {
-            #if DEBUG
-            dprint("⚠️ [TIE BUG 追踪] 小节 ?? - 步骤 0：原始输入")
-            #endif
-            for (ni, nn) in notes.enumerated() {
-                #if DEBUG
-                dprint("  音符 \(ni): pitch=\(nn.midiPitch), dur=\(nn.durationSlots), isTieStart=\(nn.isTieStart), isTieEnd=\(nn.isTieEnd)")
-                #endif
-            }
-        }
-        var snappedNotes: [(pitch: Int, start: Int, end: Int, graces: [Int], origTieStart: Bool, origTieEnd: Bool, terminalType: String?)] = []
-        var currentAbs = 0
-        
-        // 1. 绝对时间轴映射与 30 网格铁腕吸附
-        for note in notes {
-            let rawStart = currentAbs
-            let rawEnd = currentAbs + note.durationSlots
-            currentAbs = rawEnd
-            
-            // Faithful：保持原始绝对位置不吸附（输入已在正确 slot，野值交强拍切割无损处理）
-            let isTuplet = isFaithful || tupletSlots.contains(note.durationSlots)
-            
-            let grid = 15
-            let snapStart = isTuplet ? rawStart : Int(round(Double(rawStart) / Double(grid))) * grid
-            var snapEnd = isTuplet ? rawEnd : Int(round(Double(rawEnd) / Double(grid))) * grid
-            
-            if !isTuplet && snapEnd <= snapStart { snapEnd = snapStart + grid }
-            
-            let finalStart = max(0, min(profile.slotsPerMeasure, snapStart))
-            let finalEnd = max(0, min(profile.slotsPerMeasure, snapEnd))
-            
-            if finalEnd > finalStart {
-                snappedNotes.append((note.midiPitch, finalStart, finalEnd, note.gracePitches, note.isTieStart, note.isTieEnd, note.terminalType))
-            }
-        }
-        // 调试：步骤 1 - 30 网格吸附后
-        if debugMode {
-            #if DEBUG
-            dprint("⚠️ [TIE BUG 追踪] 小节 ?? - 步骤 1：30 网格吸附后")
-            #endif
-            for (si, sn) in snappedNotes.enumerated() {
-                #if DEBUG
-                dprint("  音符 \(si): pitch=\(sn.pitch), dur=\(sn.end - sn.start), isTieStart=\(sn.origTieStart), isTieEnd=\(sn.origTieEnd)")
-                #endif
-            }
-        }
-        // 🐛 D1: 15-grid 吸附后野值检测
-        _dbg_checkWildValuesTuples("D1_15grid_snap", snappedNotes)
-        
-        // 2. 🌟 终极改良：缝隙吸收 (Gap Absorption)
-        var filledNotes: [(pitch: Int, start: Int, end: Int, graces: [Int], origTieStart: Bool, origTieEnd: Bool, terminalType: String?)] = []
-        var pointer = 0
-        
-        for sn in snappedNotes {
-            var currentStart = sn.start
-            
-            if currentStart > pointer {
-                let gap = currentStart - pointer
-                if standardSlots.contains(gap) || tupletSlots.contains(gap) {
-                    filledNotes.append((-1, pointer, currentStart, [], false, false, nil))
-                    pointer = currentStart
-                } else {
-                    currentStart = pointer
-                }
-            }
-            
-            if currentStart >= pointer {
-                // 兜底时值锁定为 15 (32分音符)，允许 32 分跑句以标准符杠组呈现
-                filledNotes.append((sn.pitch, currentStart, max(currentStart + 15, sn.end), sn.graces, sn.origTieStart, sn.origTieEnd, sn.terminalType))
-                pointer = max(currentStart + 15, sn.end)
-            } else {
-                let newStart = pointer
-                if sn.end > newStart {
-                    filledNotes.append((sn.pitch, newStart, sn.end, sn.graces, sn.origTieStart, sn.origTieEnd, sn.terminalType))
-                    pointer = sn.end
-                }
-            }
-        }
-        // 调试：步骤 2 - 缝隙吸收后
-        if debugMode {
-            #if DEBUG
-            dprint("⚠️ [TIE BUG 追踪] 小节 ?? - 步骤 2：缝隙吸收后")
-            #endif
-            for (fi, fn) in filledNotes.enumerated() {
-                #if DEBUG
-                dprint("  音符 \(fi): pitch=\(fn.pitch), dur=\(fn.end - fn.start), isTieStart=\(fn.origTieStart), isTieEnd=\(fn.origTieEnd)")
-                #endif
-            }
-        }
-        
-        // 2.5 休止符合并 (打扫战场)
-        var mergedNotes: [(pitch: Int, start: Int, end: Int, graces: [Int], origTieStart: Bool, origTieEnd: Bool, terminalType: String?)] = []
-        for fn in filledNotes {
-            if fn.pitch < 0, !mergedNotes.isEmpty, mergedNotes.last!.pitch < 0 {
-                let mergedEnd = max(mergedNotes[mergedNotes.count - 1].end, fn.end)
-                mergedNotes[mergedNotes.count - 1].end = mergedEnd
-            } else {
-                mergedNotes.append(fn)
-            }
-        }
-        
-        // 3. 🌟 绝对守恒的强拍切割器
-        var slicedNotes: [EnrichedNote] = []
-        var totalSlots = 0
-        
-        // 安全提取动态边界
-        let b1 = profile.beatBoundaries.count > 0 ? profile.beatBoundaries[0] : 120
-        let b2 = profile.beatBoundaries.count > 1 ? profile.beatBoundaries[1] : 0
-        let b3 = profile.beatBoundaries.count > 2 ? profile.beatBoundaries[2] : 0
-        let b4 = profile.beatBoundaries.count > 3 ? profile.beatBoundaries[3] : 0
-
-        for fn in mergedNotes {
-            if totalSlots >= profile.slotsPerMeasure { break }
-            
-            var currentStart = fn.start
-            let finalEnd = fn.end
-            var isFirstSlice = true
-            // Faithful：rv15 等也保持原始时值，不强制按 30 规整
-            let isTupletChunk = isFaithful || tupletSlots.contains(finalEnd - currentStart)
-            
-            while currentStart < finalEnd {
-                if totalSlots >= profile.slotsPerMeasure { break }
-                
-                var nextBoundary = finalEnd
-                
-                if !isTupletChunk {
-                    if b2 > 0 && currentStart < b2 && finalEnd > b2 { nextBoundary = b2 }
-                    else if currentStart > 0 && currentStart < b1 && finalEnd > b1 { nextBoundary = b1 }
-                    else if b3 > 0 && currentStart > b2 && currentStart < b3 && finalEnd > b3 { nextBoundary = b3 }
-                    else if b4 > 0 && currentStart > b3 && currentStart < b4 && finalEnd > b4 { nextBoundary = b4 }
-                    
-                    var sliceDuration = nextBoundary - currentStart
-                    if !standardSlots.contains(sliceDuration) && !tupletSlots.contains(sliceDuration) {
-                        var found = false
-                        for std in standardSlots {
-                            if std < sliceDuration {
-                                sliceDuration = std
-                                nextBoundary = currentStart + std
-                                found = true
-                                break
-                            }
-                        }
-                        if !found {
-                            sliceDuration = 30
-                            nextBoundary = currentStart + 30
-                        }
-                    }
-                }
-                
-                var sliceDur = nextBoundary - currentStart
-                
-                if totalSlots + sliceDur > profile.slotsPerMeasure {
-                    sliceDur = profile.slotsPerMeasure - totalSlots
-                }
-                
-                // P0 修复：isLastSlice 需同时考虑 sliceDur 被钳位填满小节的情况
-                // 原逻辑只看 nextBoundary >= finalEnd，但 sliceDur 被 L3239-3241 钳位后，
-                // 非末尾片(nextBoundary<finalEnd)可能填满 480 slots，带着虚假的 tieStart=true，
-                // 而后续应该带 tieEnd 的片因 L3209 totalSlots>=480 break 永远不会被创建 → 悬挂延音线
-                let isLastSlice = (nextBoundary >= finalEnd) 
-                    || (totalSlots + sliceDur >= profile.slotsPerMeasure)
-                let tieStart = (!isLastSlice || fn.origTieStart) && (fn.pitch >= 0)
-                let tieEnd = (!isFirstSlice || fn.origTieEnd) && (fn.pitch >= 0)
-                
-                if sliceDur > 0 {
-                    slicedNotes.append(EnrichedNote(
-                        midiPitch: fn.pitch,
-                        durationSlots: sliceDur,
-                        gracePitches: isFirstSlice ? fn.graces : [],
-                        isTieStart: tieStart,
-                        isTieEnd: tieEnd,
-                        terminalType: fn.terminalType
-                    ))
-                    totalSlots += sliceDur
-                }
-                
-                currentStart = nextBoundary
-                isFirstSlice = false
-            }
-        }
-        // 调试：步骤 4 - 强拍切割器后
-        if debugMode {
-            #if DEBUG
-            dprint("⚠️ [TIE BUG 追踪] 小节 ?? - 步骤 4：强拍切割器后")
-            #endif
-            for (si, sn) in slicedNotes.enumerated() {
-                #if DEBUG
-                dprint("  音符 \(si): pitch=\(sn.midiPitch), dur=\(sn.durationSlots), isTieStart=\(sn.isTieStart), isTieEnd=\(sn.isTieEnd)")
-                #endif
-            }
-        }
-        
-        // 🌟 4. 新增的音符融合阶段 (Note Amalgamation)
-        // 专门处理由于缝隙吸收和对齐引发的同音高碎片
-        var finalResult: [EnrichedNote] = []
-        for sn in slicedNotes {
-            if !finalResult.isEmpty {
-                let lastIdx = finalResult.count - 1
-                let lastNote = finalResult[lastIdx]
-                
-                // 如果前一个音符通过 tie 连接到当前音符，并且音高完全一致
-                if lastNote.isTieStart && sn.isTieEnd && lastNote.midiPitch == sn.midiPitch {
-                    let combinedDuration = lastNote.durationSlots + sn.durationSlots
-                    
-                    // 确保融合后的音符是一个标准的乐谱时值，并且不会越过 240（隐形小节线）
-                    // 假设一个音从 0 到 120，另一个从 120 到 240，结合就是 240，不会触发越线。
-                    if standardSlots.contains(combinedDuration) || tupletSlots.contains(combinedDuration) {
-                        finalResult[lastIdx].durationSlots = combinedDuration
-                        // 继承当前片段的结尾连线状态
-                        finalResult[lastIdx].isTieStart = sn.isTieStart
-                        // 将两者的 gracePitches 合并（理论上 sn 不应该有 gracePitches，但为防万一）
-                        finalResult[lastIdx].gracePitches.append(contentsOf: sn.gracePitches)
-                        continue
-                    }
-                }
-            }
-            finalResult.append(sn)
-        }
-        
-        // ==========================================================
-        // 调试：步骤 5 - 音符融合阶段后
-        if debugMode {
-            #if DEBUG
-            dprint("⚠️ [TIE BUG 追踪] 小节 ?? - 步骤 5：音符融合阶段后")
-            #endif
-            for (fi, fn) in finalResult.enumerated() {
-                #if DEBUG
-                dprint("  音符 \(fi): pitch=\(fn.midiPitch), dur=\(fn.durationSlots), isTieStart=\(fn.isTieStart), isTieEnd=\(fn.isTieEnd)")
-                #endif
-            }
-        }
-        // 🐛 D2: 音符融合后野值检测
-        _dbg_checkWildValues("D2_amalgamation", finalResult)
-        
-        // 🌟 终极防线 1：强行守恒 480 slots (尾部精准修剪/填充)
-        // ==========================================================
-        var currentFinalSlots = finalResult.reduce(0) { $0 + $1.durationSlots }
-        
-        if currentFinalSlots < profile.slotsPerMeasure {
-            let gap = profile.slotsPerMeasure - currentFinalSlots
-            finalResult.append(EnrichedNote(midiPitch: -1, durationSlots: gap, gracePitches: [], isTieStart: false, isTieEnd: false))
-        } else if currentFinalSlots > profile.slotsPerMeasure {
-            var overflow = currentFinalSlots - profile.slotsPerMeasure
-            for i in (0..<finalResult.count).reversed() {
-                if overflow <= 0 { break }
-                if finalResult[i].durationSlots > overflow {
-                    finalResult[i].durationSlots -= overflow
-                    overflow = 0
-                } else {
-                    overflow -= finalResult[i].durationSlots
-                    finalResult[i].durationSlots = 0
-                }
-            }
-            finalResult.removeAll { $0.durationSlots <= 0 }
-        }
-        // 调试：步骤 6 - 强行守恒 480 后
-        if debugMode {
-            #if DEBUG
-            dprint("⚠️ [TIE BUG 追踪] 小节 ?? - 步骤 6：强行守恒 480 后")
-            #endif
-            for (fi, fn) in finalResult.enumerated() {
-                #if DEBUG
-                dprint("  音符 \(fi): pitch=\(fn.midiPitch), dur=\(fn.durationSlots), isTieStart=\(fn.isTieStart), isTieEnd=\(fn.isTieEnd)")
-                #endif
-            }
-        }
-        // 🐛 D3: 480守恒后野值检测
-        _dbg_checkWildValues("D3_480conservation", finalResult)
-
-        // ==========================================================
-        // 🌟 终极防线 2：误差扩散 (消除非 15 倍数的毛刺)
-        // 连音音符保持精确时值不参与舍入，误差跨连音传递给后续普通音
-        // ==========================================================
-        // Faithful：输入时值已精确，跳过误差扩散，避免规整改变发声
-        if !isFaithful {
-            var error = 0
-            for i in 0..<finalResult.count {
-                // 连音音符保持精确时值，不参与舍入；error 不变（跨连音传递，不丢弃）
-                if tupletSlots.contains(finalResult[i].durationSlots) {
-                    continue
-                }
-                let dur = finalResult[i].durationSlots + error
-                let roundedDur = Int(round(Double(dur) / 15.0)) * 15
-                error = dur - roundedDur
-                finalResult[i].durationSlots = roundedDur
-            }
-            // 尾部误差兜底：优先找最后一个非连音音符承载，避免破坏连音精确时值
-            if error != 0 && !finalResult.isEmpty {
-                var targetIdx = finalResult.count - 1
-                while targetIdx > 0 && tupletSlots.contains(finalResult[targetIdx].durationSlots) {
-                    targetIdx -= 1
-                }
-                finalResult[targetIdx].durationSlots += error
-            }
-        }
-
-        // 调试：步骤 7 - 误差扩散后
-        if debugMode {
-            #if DEBUG
-            dprint("⚠️ [TIE BUG 追踪] 小节 ?? - 步骤 7：误差扩散后")
-            #endif
-            for (fi, fn) in finalResult.enumerated() {
-                #if DEBUG
-                dprint("  音符 \(fi): pitch=\(fn.midiPitch), dur=\(fn.durationSlots), isTieStart=\(fn.isTieStart), isTieEnd=\(fn.isTieEnd)")
-                #endif
-            }
-        }
-        // 🐛 D4: 误差扩散后野值检测
-        _dbg_checkWildValues("D4_error_diffusion", finalResult)
-
-        // 🐛 [修复] "消除孤立10"逻辑已删除：
-        // 原逻辑认为"10无法合法渲染"，但 JS 端 getExactVexFlowDuration 早已映射 10→"32_t3"
-        // (ContentView.swift:319)，10 是合法的 32 分三连音，不应被合并到邻音。
-        // 且 10 已加入 tupletSlots，误差扩散会跳过它保持精确时值。
-
-        // ==========================================================
-        // 🌟 终极防线 3.2：消除孤立的 15-slot (32分) 音符
-        // 爵士乐记谱中 32 分几乎总是 2-4 个成组出现（符杠连接）；
-        // 单个 32 分夹在长音中间会造成谱面"毛刺"，合并到邻音保证整洁。
-        // 合并后总时长守恒（15 slot 转移到邻音）。
-        // ==========================================================
-        for i in (0..<finalResult.count).reversed() {
-            if finalResult[i].durationSlots == 15 {
-                let prevIs15 = i > 0 && finalResult[i-1].durationSlots == 15
-                let nextIs15 = i < finalResult.count - 1 && finalResult[i+1].durationSlots == 15
-                if !prevIs15 && !nextIs15 {
-                    let orphan = finalResult[i]
-                    if i > 0 {
-                        // ── 方向 1：合并到前一个音 A ──
-                        // 内部消化：只要 A 有 tieStart 就清除（A.tieStart 指向 B，合并后必然内部消化）
-                        if finalResult[i-1].isTieStart {
-                            finalResult[i-1].isTieStart = false
-                        }
-                        // 跨音转移：B 有 tieStart（指向 B 的下一个音，不是 A）→ 转移给 A
-                        if orphan.isTieStart {
-                            finalResult[i-1].isTieStart = true
-                        }
-                        finalResult[i-1].durationSlots += 15
-                        finalResult[i].durationSlots = 0
-                    } else if i < finalResult.count - 1 {
-                        // ── 方向 2：合并到后一个音 C ──
-                        // 跨音转移：B 有 tieEnd（指向 B 的前一个音，跨小节）→ 转移给 C
-                        if orphan.isTieEnd {
-                            finalResult[i+1].isTieEnd = true
-                        }
-                        // 内部消化：B 的 tieStart 指向的就是 C 本身（B 的下一个音）
-                        // 合并 B→C 后这对延音线被内部消化，不转移 B 的 tieStart
-                        // C 原有的 tieStart（指向 C 的下一个音）保持不变
-                        finalResult[i+1].durationSlots += 15
-                        finalResult[i].durationSlots = 0
-                    }
-                }
-            }
-        }
-        finalResult.removeAll { $0.durationSlots <= 0 }
-
-        // 调试：步骤 8 - 消除孤立的 10 后
-        if debugMode {
-            #if DEBUG
-            dprint("⚠️ [TIE BUG 追踪] 小节 ?? - 步骤 8：消除孤立的 10 后")
-            #endif
-            for (fi, fn) in finalResult.enumerated() {
-                #if DEBUG
-                dprint("  音符 \(fi): pitch=\(fn.midiPitch), dur=\(fn.durationSlots), isTieStart=\(fn.isTieStart), isTieEnd=\(fn.isTieEnd)")
-                #endif
-            }
-        }
-        // 🐛 D5: 孤立10/15消除后野值检测
-        _dbg_checkWildValues("D5_isolated_merge", finalResult)
-
-        // ==========================================================
-        // 🌟 终极防线 3.5：拍子网格锁 (Beat Grid Lock) — 补偿分摊版
-        // 扫描每 120 Slots (一拍)，若发现三连音(20/40/80)与
-        // 十六分音符(30/60/90)混用，则将整拍统一为一种网格，
-        // 并自动通过分摊补偿保持绝对守恒，绝不丢失音符。
-        // ==========================================================
-        var beatStart = 0
-        // Faithful：跳过 Beat Grid Lock 的网格统一，保留 Java 认可的三连音/混用网格
-        while !isFaithful && beatStart < finalResult.count {
-            var beatSlots = 0
-            var beatEnd = beatStart
-
-            // 1. 框选出满 120 slots 的一个完整拍子
-            while beatEnd < finalResult.count && beatSlots < 120 {
-                beatSlots += finalResult[beatEnd].durationSlots
-                beatEnd += 1
-            }
-
-            // 2. 仅处理刚好构成一拍的片段（防止末尾不完整拍被误处理）
-            if beatSlots == 120 {
-                let segment = Array(finalResult[beatStart..<beatEnd])
-                let tripletVals: Set<Int> = [20, 40, 80, 160, 320]
-                let quintVals: Set<Int> = [24, 48, 72, 96]
-                let straightVals: Set<Int> = [15, 30, 60, 90, 120, 180, 240]
-                let hasTriplet = segment.contains { tripletVals.contains($0.durationSlots) }
-                let hasQuint = segment.contains { quintVals.contains($0.durationSlots) }
-                let hasStraight = segment.contains { straightVals.contains($0.durationSlots) }
-
-                // 3. 只有当两种及以上网格在同一拍内混用时才介入修正
-                let mixedGridCount = (hasTriplet ? 1 : 0) + (hasQuint ? 1 : 0) + (hasStraight ? 1 : 0)
-                if mixedGridCount >= 2 {
-                    let tripletCount = segment.filter { tripletVals.contains($0.durationSlots) }.count
-                    let quintCount = segment.filter { quintVals.contains($0.durationSlots) }.count
-                    let straightCount = segment.filter { straightVals.contains($0.durationSlots) }.count
-                    // 三连音/五连音/普通音三方计数，多数派为目标网格
-                    let counts = [(tripletCount, "triplet"), (quintCount, "quint"), (straightCount, "straight")]
-                    let majorityGrid = counts.max(by: { $0.0 < $1.0 })!.1
-                    
-                    // 回退顺序：多数派优先 → straight（记谱最通用）→ triplet → quint
-                    let priorityOrder = ["straight", "triplet", "quint"]
-                    let otherGrids = priorityOrder.filter { $0 != majorityGrid }
-                    let tryOrder = [majorityGrid] + otherGrids
-                    
-                    var unified = false
-                    for tryGrid in tryOrder {
-
-                        // 4. 生成目标时值映射（使用提取的独立函数）
-                        var projectedDurations: [Int] = []
-                        var expectedTotal = 0
-                        for note in segment {
-                            let targetDur = GridQuantizer.projectDuration(note.durationSlots, to: tryGrid)
-                            projectedDurations.append(targetDur)
-                            expectedTotal += targetDur
-                        }
-
-                        // 5. 计算亏空/盈余，并平均摊派到这一拍的每一个音符
-                        let deficit = 120 - expectedTotal
-                        let count = segment.count
-                        if count > 0 {
-                            let adjustmentPerNote = deficit / count
-                            let remainder = deficit % count
-                            
-                            // 预检查：均摊补偿后所有值是否合法
-                            var allLegal = true
-                            for i in 0..<count {
-                                var finalSlots = projectedDurations[i] + adjustmentPerNote
-                                if i == count - 1 { finalSlots += remainder }
-                                if !GridQuantizer._dbg_isLegalDuration(finalSlots) {
-                                    allLegal = false
-                                    break
-                                }
-                            }
-                            
-                            if allLegal {
-                                // 写入结果
-                                for i in 0..<count {
-                                    var finalSlots = projectedDurations[i] + adjustmentPerNote
-                                    if i == count - 1 { finalSlots += remainder }
-                                    finalResult[beatStart + i].durationSlots = max(15, finalSlots)
-                                }
-                                unified = true
-                                // 日志：成功
-                                if GridQuantizer.debugWildValues {
-                                    dprint("🐛 [BGL] beatStart=\(beatStart) unified=\(tryGrid) (majority=\(majorityGrid)) deficit=\(deficit) adj/note=\(adjustmentPerNote) rem=\(remainder) count=\(count)")
-                                    for i in 0..<count {
-                                        let orig = segment[i].durationSlots
-                                        let proj = projectedDurations[i]
-                                        var comp = proj + adjustmentPerNote
-                                        if i == count - 1 { comp += remainder }
-                                        dprint("   音[\(i)] \(orig)→\(proj)→\(max(15, comp))")
-                                    }
-                                }
-                                break // 成功，跳出回退循环
-                            } else {
-                                // 日志：该网格失败，继续尝试下一个
-                                if GridQuantizer.debugWildValues {
-                                    dprint("🐛 [BGL] beatStart=\(beatStart) try=\(tryGrid) FAILED(illegal), trying next... deficit=\(deficit) projected=\(projectedDurations)")
-                                }
-                            }
-                        }
-                    }
-                    
-                    if !unified {
-                        // 所有网格都失败，保留原混合网格（兜底，与当前行为一致）
-                        if GridQuantizer.debugWildValues {
-                            dprint("🐛 [BGL] beatStart=\(beatStart) ALL GRIDS FAILED, keeping original mixed grid")
-                        }
-                    }
-                }
-            }
-
-            beatStart = beatEnd
-        }
-
-        // 调试：步骤 9 - 拍子网格锁后
-        if debugMode {
-            #if DEBUG
-            dprint("⚠️ [TIE BUG 追踪] 小节 ?? - 步骤 9：拍子网格锁后")
-            #endif
-            for (fi, fn) in finalResult.enumerated() {
-                #if DEBUG
-                dprint("  音符 \(fi): pitch=\(fn.midiPitch), dur=\(fn.durationSlots), isTieStart=\(fn.isTieStart), isTieEnd=\(fn.isTieEnd)")
-                #endif
-            }
-        }
-        // 🐛 D6: BeatGridLock后野值检测
-        _dbg_checkWildValues("D6_beat_grid_lock", finalResult)
-
-        // ==========================================================
-        // 🌟 终极防线 4：安全无损切片 (弗罗贝尼乌斯分解)
-        // 遇到 50 自动无损拆为 30 + 20，用延音线缝合，音高 100% 保护
-        // ==========================================================
-        let exactMappableSlots = [480, 360, 320, 240, 180, 160, 120, 96, 90, 80, 72, 60, 48, 40, 30, 24, 20, 15, 10]  // +10 = 32分三连音
-        let splitSlots = [480, 360, 240, 120, 90, 80, 60, 48, 40, 30, 24, 20, 15, 10]  // +10 = 32分三连音
-        
-        var safeResult: [EnrichedNote] = []
-        
-        for note in finalResult {
-            var remaining = note.durationSlots
-            
-            // 如果已经在 VexFlow 的安全白名单里，直接通过
-            if exactMappableSlots.contains(remaining) {
-                safeResult.append(note)
-                continue
-            }
-            
-            var pieces: [EnrichedNote] = []
-            while remaining > 0 {
-                var take = 20
-                for std in splitSlots where std <= remaining {
-                    // 核心数学算法：确保切完后剩下的数绝不能是孤立的 10！
-                    if (remaining - std) != 10 {
-                        take = std
-                        break
-                    }
-                }
-                // 修复：残片小于最小可分值(15)时，合并到上一个碎片，避免 take=20 初始值 overshoot
-                if take > remaining {
-                    if !pieces.isEmpty {
-                        pieces[pieces.count - 1].durationSlots += remaining
-                    } else {
-                        // 极端情况：原始值 <15 且无碎片可合并，直接创建一个碎片
-                        pieces.append(EnrichedNote(
-                            midiPitch: note.midiPitch,
-                            durationSlots: remaining,
-                            gracePitches: note.gracePitches,
-                            isTieStart: note.isTieStart,
-                            isTieEnd: note.isTieEnd,
-                            terminalType: note.terminalType
-                        ))
-                    }
-                    remaining = 0
-                    break
-                }
-                
-                let isFirst = pieces.isEmpty
-                let isLast = (remaining - take == 0)
-                
-                pieces.append(EnrichedNote(
-                    midiPitch: note.midiPitch,
-                    durationSlots: take,
-                    gracePitches: isFirst ? note.gracePitches : [], // 倚音全挂在第一块
-                    isTieStart: !isLast || note.isTieStart,         // 自动缝合碎片起点
-                    isTieEnd: !isFirst || note.isTieEnd             // 自动缝合碎片终点
-                ))
-                remaining -= take
-            }
-            // 🐛 FROB详细日志：记录每个被拆分的音符
-            if GridQuantizer.debugWildValues {
-                let pieceVals = pieces.map { String($0.durationSlots) }.joined(separator: "+")
-                let hasNeg = remaining < 0
-                dprint("🐛 [FROB] orig=\(note.durationSlots) pitch=\(note.midiPitch) → [\(pieceVals)] remainingAfter=\(remaining)\(hasNeg ? " ⚠️NEGATIVE!" : "")")
-            }
-            
-            // 🐛 [FROB] 混合网格回退已删除（方案A）：
-            // 原逻辑检测到 pieces 同时含连音值+标准值时，用最接近的标准值 rounded 替换整个音符，
-            // 但 rounded 可能与原始值不同（如 140→120 丢20、216→240 增24），直接破坏总时长守恒，
-            // 导致 layoutWarning=true → 5次满重试 → 性能浪费5倍。
-            // BGL（Beat Grid Lock）已处理一拍内的混合网格统一；Frobenius 拆出的少量混合网格
-            // （如 [120,20]、[120,96]）可正常渲染，无需回退。删除后 Frobenius 拆分本身守恒。
-            safeResult.append(contentsOf: pieces)
-        }
-        
-        // 调试：步骤 10 - frobeniusSplit 后
-        if debugMode {
-            #if DEBUG
-            dprint("⚠️ [TIE BUG 追踪] 小节 ?? - 步骤 10：frobeniusSplit 后")
-            #endif
-            for (si, sn) in safeResult.enumerated() {
-                #if DEBUG
-                dprint("  音符 \(si): pitch=\(sn.midiPitch), dur=\(sn.durationSlots), isTieStart=\(sn.isTieStart), isTieEnd=\(sn.isTieEnd)")
-                #endif
-            }
-        }
-        // 🐛 D7: Frobenius后最终输出野值检测
-        _dbg_checkWildValues("D7_final_output", safeResult)
-        // 🐛 修复3: Frobenius 前后总时长校验（安全网）
-        if GridQuantizer.debugWildValues {
-            let beforeTotal = finalResult.reduce(0) { $0 + $1.durationSlots }
-            let afterTotal = safeResult.reduce(0) { $0 + $1.durationSlots }
-            if beforeTotal != afterTotal {
-                dprint("⚠️ [FROB] 总时长不守恒! before=\(beforeTotal) after=\(afterTotal) diff=\(afterTotal - beforeTotal)")
-            }
-        }
-        
-        return safeResult
-    }
-}
-
-// MARK: - 🌟 P0-2: 通用按压态按钮样式（按下变暗+轻微缩放，松开回弹；纯渲染变换，不影响布局）
-struct PressableButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.4 : 1.0)
-            .scaleEffect(configuration.isPressed ? 0.90 : 1.0)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-    }
-}

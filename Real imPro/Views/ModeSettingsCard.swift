@@ -16,15 +16,15 @@ func modeSettingsNoteName(of midi: Int) -> String {
 
 // MARK: - 顶层卡片
 struct ModeSettingsCard: View {
-    let group: ContentView.ImproAlgorithmGroup
-    let options: [ContentView.ImproAlgorithmType]
-    @Binding var selectedAlgorithm: ContentView.ImproAlgorithmType
+    let group: ImproAlgorithmGroup
+    let options: [ImproAlgorithmType]
+    @Binding var selectedAlgorithm: ImproAlgorithmType
     @Binding var guideDirection: Int
     @Binding var guideStartDegree: String
     @Binding var guideMaxDuration: Int
     @Binding var guideLow: Int
     @Binding var guideHigh: Int
-    @Binding var pendingMasterAlgorithm: ContentView.ImproAlgorithmType?
+    @Binding var pendingMasterAlgorithm: ImproAlgorithmType?
     @Binding var showPaywall: Bool
     @ObservedObject var iapManager: IAPManager
     @ObservedObject var coordinator: TradingCoordinator
@@ -32,6 +32,9 @@ struct ModeSettingsCard: View {
     let faithfulContext: FaithfulContext?
     // [竖屏空白修复] 滚动区高度上限（由 ContentView overlay 层按安全区实测高度传入）
     let maxScrollHeight: CGFloat
+    // [iPhone 窄屏适配] 卡片宽度上限（仅 iPhone 传入屏幕可用宽；nil 时保持 400/480 固定宽，iPad 不受影响）
+    // 用 var：带默认值的 let 常量不进入 memberwise initializer，无法在 PhoneRootView 构造时传入
+    var maxCardWidth: CGFloat? = nil
     // [旧码封存 P2.3b] overlay 自定义卡片无系统 dismiss，Done 改走 onClose：
     // @Environment(\.dismiss) private var dismiss
     let onClose: () -> Void
@@ -57,7 +60,10 @@ struct ModeSettingsCard: View {
         (group == .guide && showRange) ? "Choose Range" : title
     }
     private var cardWidth: CGFloat {
-        (group == .guide && showRange) ? 480 : 400
+        let base: CGFloat = (group == .guide && showRange) ? 480 : 400
+        // iPhone 窄屏：不超过屏幕可用宽度，避免右侧截断；iPad 无上限，保持原固定宽
+        guard let maxCardWidth else { return base }
+        return min(base, maxCardWidth)
     }
 
     // [旧码封存 P2.3b] 原外壳为系统 NavigationStack，由 ContentView .sheet(formSheet) 呈现，
@@ -788,16 +794,16 @@ struct RangeKeyboardPage_OLD_P23B: View {
 // [旧码封存 P2] // MARK: - Basic / Master Grammar 设置卡
 // MARK: - Grammar 算法下拉（保留付费锁；interactive 控制置灰）
 struct GrammarAlgorithmMenu: View {
-    let options: [ContentView.ImproAlgorithmType]
-    @Binding var selectedAlgorithm: ContentView.ImproAlgorithmType
-    @Binding var pendingMasterAlgorithm: ContentView.ImproAlgorithmType?
+    let options: [ImproAlgorithmType]
+    @Binding var selectedAlgorithm: ImproAlgorithmType
+    @Binding var pendingMasterAlgorithm: ImproAlgorithmType?
     @Binding var showPaywall: Bool
     @ObservedObject var iapManager: IAPManager
     let interactive: Bool
 
     var body: some View {
         Menu {
-            ForEach(ContentView.ImproAlgorithmType.groupedOptions(options)) { group in
+            ForEach(ImproAlgorithmType.groupedOptions(options)) { group in
                 if group.displayName == nil {
                     ForEach(group.items, id: \.self) { algo in
                         grammarButton(algo)
@@ -830,7 +836,7 @@ struct GrammarAlgorithmMenu: View {
         .opacity(interactive ? 1 : 0.4)
     }
 
-    private func grammarButton(_ algo: ContentView.ImproAlgorithmType) -> some View {
+    private func grammarButton(_ algo: ImproAlgorithmType) -> some View {
         Button {
             // 判据与徽章网格共用同一共享方法（付费未购→pending+弹墙；否则切换）
             MasterSelection.chooseGrammar(algo,
@@ -851,9 +857,9 @@ struct GrammarAlgorithmMenu: View {
 }
 
 struct GrammarSettingsCard: View {
-    let options: [ContentView.ImproAlgorithmType]
-    @Binding var selectedAlgorithm: ContentView.ImproAlgorithmType
-    @Binding var pendingMasterAlgorithm: ContentView.ImproAlgorithmType?
+    let options: [ImproAlgorithmType]
+    @Binding var selectedAlgorithm: ImproAlgorithmType
+    @Binding var pendingMasterAlgorithm: ImproAlgorithmType?
     @Binding var showPaywall: Bool
     @ObservedObject var iapManager: IAPManager
     // 当前歌曲预览上下文；无选中歌曲时 nil
@@ -980,8 +986,9 @@ struct GrammarSettingsCard: View {
         .fullScreenCover(isPresented: $showBadgeGrid) {
             MasterBadgeGrid(
                 useSoloist: useSoloist,
-                grammarGroups: ContentView.ImproAlgorithmType.groupedOptions(options),
+                grammarGroups: ImproAlgorithmType.groupedOptions(options),
                 soloistOrdered: SoloistResourceDirectory.ordered,
+                faithfulContext: faithfulContext,
                 selectedAlgorithm: $selectedAlgorithm,
                 selectedResource: $selectedResource,
                 pendingMasterAlgorithm: $pendingMasterAlgorithm,
@@ -994,9 +1001,9 @@ struct GrammarSettingsCard: View {
 
 // MARK: - Learning 设置卡
 struct LearningSettingsCard: View {
-    @Binding var selectedAlgorithm: ContentView.ImproAlgorithmType
+    @Binding var selectedAlgorithm: ImproAlgorithmType
     // [P1 补充 20261009] Model 付费锁：与 GrammarSettingsCard 同构（未购点选→pending+paywall，选项旁 lock.fill）
-    @Binding var pendingMasterAlgorithm: ContentView.ImproAlgorithmType?
+    @Binding var pendingMasterAlgorithm: ImproAlgorithmType?
     @Binding var showPaywall: Bool
     @ObservedObject var iapManager: IAPManager
 
@@ -1006,7 +1013,7 @@ struct LearningSettingsCard: View {
     @AppStorage("learningWidthRaw") private var widthRaw = ColorPaletteMode.conservative.rawValue
 
     // Learning 仅两个模型，顺序承接旧第二下拉
-    private let modelOptions: [ContentView.ImproAlgorithmType] = [.combination, .greatMoments]
+    private let modelOptions: [ImproAlgorithmType] = [.combination, .greatMoments]
 
     // [旧码封存 P2.3] 原 Learning 卡为 VStack(spacing:20){ 两行 }.padding(20) 顶部排列，大卡内垂直空旷：
     // var body: some View { VStack(spacing: 20) { AllowColorRow(…); HStack { Text("Model") … Menu … }.frame(height:36) }.padding(20) }
@@ -1073,7 +1080,7 @@ struct LearningSettingsCard: View {
 // MARK: - [P2.3] 语法/模型底部静态说明（ModeBlurb）
 // 只讲命名 / 来源、零输出承诺；静态映射、不读取引擎。穷尽 switch（无 default）：未来 ImproAlgorithmType 新增 case 时编译器强制在此补文案。
 enum ModeBlurb {
-    static func text(for algo: ContentView.ImproAlgorithmType) -> String {
+    static func text(for algo: ImproAlgorithmType) -> String {
         switch algo {
         case .chordExercise:       return "Chord tones with approach notes"
         case .colorTone:           return "Chord tones with selected color tones"
@@ -1192,7 +1199,7 @@ struct SoloistHelpSheet: View {
 
 // MARK: - 链路帮助说明 Sheet
 struct ModeHelpSheet: View {
-    let group: ContentView.ImproAlgorithmGroup
+    let group: ImproAlgorithmGroup
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {

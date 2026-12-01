@@ -47,10 +47,12 @@ struct BuiltinClassicSong: Identifiable {
     let repeatAnnotations: [RepeatAnnotation]?
     /// [反复展开 v4] 展开映射（展开下标 → 原始下标），原始谱高亮/点击换算用；内置曲为 nil
     let measureMap: [Int]?
-    /// 地区分档："global" / "usOnly"
+    /// 地区分档："global" / "usChina" / "usOnly"
     let regionTag: String
-    /// usOnly 自动解禁日（"YYYY-MM-DD"）；global 为 nil
+    /// 旧单字段自动解禁日（"YYYY-MM-DD"）；global 为 nil（容错保留）
     let unlockDate: String?
+    /// 各法域解禁日字典（t70/t60/t50 → "YYYY-MM-DD"），只列当前仍受限法域
+    let regionUnlock: [String: String]?
 
     var title: String { song.title }
     var composer: String { song.composer }
@@ -80,10 +82,14 @@ struct BuiltinClassicLibrary {
         return songs.first { $0.title.trimmingCharacters(in: .whitespaces).lowercased() == target }?.melody
     }
 
-    /// 按当前设备法域过滤后的曲库：美国区见 global+usOnly，其余区仅见 global；
-    /// usOnly 到 unlockDate 自动升 global。用于列表展示；内部 melody 查找仍可走全量。
+    /// 按当前设备法域过滤后的曲库；受限歌曲到 regionUnlock 对应日期自动放行。
+    /// 用于列表展示；内部 melody 查找仍可走全量。
     func regionFiltered() -> BuiltinClassicLibrary {
-        let visible = songs.filter { RegionGate.isVisible(regionTag: $0.regionTag, unlockDate: $0.unlockDate) }
+        let visible = songs.filter {
+            RegionGate.isVisible(regionTag: $0.regionTag,
+                                 regionUnlock: $0.regionUnlock,
+                                 legacyUnlockDate: $0.unlockDate)
+        }
         return BuiltinClassicLibrary(name: name, nameZh: nameZh, songs: visible)
     }
 }
@@ -154,8 +160,9 @@ private struct SongDTO: Codable {
     let timeSignature: String?
     let style: String?
     let tempo: Int?
-    let regionTag: String?      // "global" / "usOnly"（缺省按 global）
-    let unlockDate: String?     // "YYYY-MM-DD"，usOnly 到该日升为 global
+    let regionTag: String?      // "global" / "usChina" / "usOnly"（缺省 global）
+    let unlockDate: String?     // 旧单字段解禁日（容错）
+    let regionUnlock: [String: String]?  // 各法域解禁日（t70/t60/t50）
     let measures: [MeasureDTO]?
     // [反复展开 v3] 原始未展开谱 + 反复记号（可选，旧库没有）
     let rawMeasures: [MeasureDTO]?
@@ -238,7 +245,8 @@ private enum SongConverter {
             repeatAnnotations: annotations.isEmpty ? nil : annotations,
             measureMap: dto.measureMap,
             regionTag: (dto.regionTag ?? "global").lowercased(),
-            unlockDate: dto.unlockDate
+            unlockDate: dto.unlockDate,
+            regionUnlock: dto.regionUnlock
         )
     }
 

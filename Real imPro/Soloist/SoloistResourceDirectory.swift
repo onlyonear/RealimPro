@@ -21,9 +21,24 @@ struct SoloistResourceDescriptor: Identifiable, Equatable {
     let resource: String                       // K3 资源基名（Bundle 资源名）
     let corpusType: SoloistCorpusType
     let enabledSizes: [Int]                    // 已排序、去重
-    let fallbackAlgorithm: ContentView.ImproAlgorithmType   // 回退同名 grammar
+    let fallbackAlgorithm: ImproAlgorithmType   // 回退同名 grammar
+    // 可选显示后缀：仅重名资源需要（如 CharlieParkerMotif 挂 "Motif"），默认 nil 不影响其他大师
+    let nameSuffix: String?
 
     var id: String { resource }
+
+    /// 显式初始化器：nameSuffix 带默认 nil，现有描述符无需改动，仅重名资源显式传入。
+    init(resource: String,
+         corpusType: SoloistCorpusType,
+         enabledSizes: [Int],
+         fallbackAlgorithm: ImproAlgorithmType,
+         nameSuffix: String? = nil) {
+        self.resource = resource
+        self.corpusType = corpusType
+        self.enabledSizes = enabledSizes
+        self.fallbackAlgorithm = fallbackAlgorithm
+        self.nameSuffix = nameSuffix
+    }
 
     /// 括号小节数文本，如 "50" 或 "12/31/32/63"
     var sizesLabel: String {
@@ -35,13 +50,16 @@ struct SoloistResourceDescriptor: Identifiable, Equatable {
         "\(resource) (\(sizesLabel) \(NSLocalizedString("小节", comment: "")))"
     }
 
-    /// 大师友好名：去 Motif 后缀、驼峰按大写拆空格，如 "CliffordBrownMotif" → "Clifford Brown"
+    /// 大师友好名：去 Motif 后缀、驼峰按大写拆空格，如 "CliffordBrownMotif" → "Clifford Brown"；
+    /// 若设了 nameSuffix（重名区分），在末尾追加，如 CharlieParkerMotif → "Charlie Parker Motif"
     var displayName: String {
         let base = resource.hasSuffix("Motif") ? String(resource.dropLast("Motif".count)) : resource
         let pieces = base.unicodeScalars.map { scalar -> String in
             CharacterSet.uppercaseLetters.contains(scalar) ? " \(scalar)" : String(scalar)
         }
-        return pieces.joined().trimmingCharacters(in: .whitespaces)
+        let core = pieces.joined().trimmingCharacters(in: .whitespaces)
+        guard let nameSuffix, !nameSuffix.isEmpty else { return core }
+        return core + " " + nameSuffix
     }
 
     func supports(measures: Int) -> Bool {
@@ -73,7 +91,8 @@ enum SoloistResourceDirectory {
                                   enabledSizes: [12, 31, 32, 63], fallbackAlgorithm: .charlieParker),
         SoloistResourceDescriptor(resource: "CharlieParkerMotif", corpusType: .motif,
                                   enabledSizes: [11, 12, 29, 30, 31, 32, 60],
-                                  fallbackAlgorithm: .charlieParker),
+                                  fallbackAlgorithm: .charlieParker,
+                                  nameSuffix: "Motif"),
         SoloistResourceDescriptor(resource: "ChetBaker", corpusType: .normal,
                                   enabledSizes: [110], fallbackAlgorithm: .chetBaker),
         SoloistResourceDescriptor(resource: "CliffordBrownMotif", corpusType: .motif,

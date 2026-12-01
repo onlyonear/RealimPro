@@ -73,7 +73,7 @@ final class StyleEngine {
     // [P3-d] 已移植的 Java .sty 资源名（不含扩展名）：P3-b 46 → P3-b.1 下架 3（=43）→ P3-d 增 10（=53），
     // [P3-e] 真机听感再下架 3（blues-clair / waltz-chopin / african-slow，资源 mv 入 .backup/P3e-20261011/，未删除）→ 现 50，
     // 与 Bundle 内 Resources/Styles/*.sty 一一对应。
-    // 顺序即菜单分组顺序；新增风格只需把资源拷入 Resources/Styles/ 并在此登记 + 在 BandMixerView 加 case。
+    // 顺序即菜单分组顺序；新增风格只需把资源拷入 Resources/Styles/ 并在此登记 + 在调音台 MixerView 加 case。
     static let styResourceNames: [String] = [
         // Swing 11
         "swing", "swing-backbeat", "swing-square-comp", "swing-substitute",

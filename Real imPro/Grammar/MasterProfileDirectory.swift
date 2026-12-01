@@ -23,7 +23,7 @@ struct MasterProfile: Equatable {
 enum MasterProfileDirectory {
 
     /// 返回某个算法/语法对应的头像介绍卡数据。
-    static func profile(for algorithm: ContentView.ImproAlgorithmType) -> MasterProfile {
+    static func profile(for algorithm: ImproAlgorithmType) -> MasterProfile {
         switch algorithm {
 
         // ── 3 个基本语法（LaunchIcon，无生卒）──
@@ -341,7 +341,7 @@ enum MasterProfileDirectory {
     /// - Use Grammar：取 selectedAlgorithm。
     /// - Use Soloist：取 selectedResource 对应大师（Motif 经 fallbackAlgorithm 归一）。
     static func currentProfile(useSoloist: Bool,
-                               selectedAlgorithm: ContentView.ImproAlgorithmType,
+                               selectedAlgorithm: ImproAlgorithmType,
                                selectedResource: String) -> MasterProfile {
         if useSoloist,
            let descriptor = SoloistResourceDirectory.descriptor(for: selectedResource) {

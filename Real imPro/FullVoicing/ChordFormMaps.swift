@@ -465,5 +465,6 @@ enum ChordFormMaps {
         "a#": -2,
         "bb": -2,
         "b": 11,
+        "cb": -1,
     ]
 }
