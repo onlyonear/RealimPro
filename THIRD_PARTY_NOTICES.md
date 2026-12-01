@@ -80,3 +80,27 @@ The app's instrument sounds are produced by a SoundFont derived from
 If you are the rights holder and have any concern about this notice, please
 contact the maintainer at onearonly@gmail.com and the reference can be updated
 or removed promptly.
+
+---
+
+## 5. Built-in Classic Jazz repertoire — public-domain lead sheets
+
+The built-in Classic Jazz playlist (`BuiltinLibrary/builtin_classic_jazz.json`,
+98 lead sheets) was curated from two symbolic-score pools:
+
+- The **EWLD** (*Enhanced Wikifonia Leadsheet Dataset*, Simonetta et al., 2018,
+  Zenodo record 1476555) local MusicXML copy; and
+- the lead sheets bundled with the original **Impro-Visor** project (see §1).
+
+EWLD is a restricted, research-only dataset whose access terms prohibit
+commercial use. **The dataset itself is not redistributed in this app.** Only
+individual lead sheets independently assessed as public-domain (or regionally
+clearable) were converted into the app's own JSON structure. The OpenEWLD
+public-domain subset (`00sapo/OpenEWLD`) was used solely as a reference for
+author credits and composition dates; its public-domain claims were not taken
+at face value — author chains and protection terms were recomputed per region.
+
+Each entry carries a region gate (`global` / `usOnly` / `usChina`) and an
+unlock date for jurisdictions where protection has not yet expired. This
+notice records provenance only; it is not a legal opinion. Final copyright
+clearance rests with the maintainer and any legal reviewer before release.

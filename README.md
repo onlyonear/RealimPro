@@ -1,6 +1,6 @@
 # RealimPro
 
-RealimPro is an offline, iPad-only jazz practice companion. It turns chord
+RealimPro is an offline, iPhone-and-iPad jazz practice companion. It turns chord
 charts into a playable virtual combo — saxophone, piano, bass and drums — with
 automatic accompaniment styles, solo generation, trading (call-and-response)
 over a connected MIDI instrument, and interactive sheet music.
@@ -25,9 +25,9 @@ Everything runs fully on-device: no account, no network, no telemetry.
 
 ## System Requirements
 
-- iPad, iPadOS **16.6 or later**
+- iPhone or iPad, iOS/iPadOS **16.6 or later**
 - Xcode 26.x or later, Swift 5
-- The app builds for the iPad device family (`TARGETED_DEVICE_FAMILY = 2`).
+- The app builds for the universal device family (`TARGETED_DEVICE_FAMILY = "1,2"`).
 
 ## Getting the Source
 
