@@ -46,8 +46,8 @@ struct PitchProbTable {
         
         // 对齐 Java accumulateProbs 调用顺序 (L1047-1049): scale → chord → color
         // 后写覆盖, color 权重压过 chord 压过 scale
-        let scaleIntervals = quality.scaleIntervals
-        let chordIntervals = quality.chordIntervals
+        let scaleIntervals = ChordQualityAuthority.scaleIntervals(forChordName: cleanName, quality: quality)
+        let chordIntervals = ChordQualityAuthority.priorityIntervals(forChordName: cleanName, quality: quality)
         let colorIntervals = quality.colorIntervals(for: cleanName)
         
         accumulateProbs(intervals: scaleIntervals, rootPC: rootPC, categoryProb: scaleToneWeight, p: &p)
@@ -156,7 +156,7 @@ struct PitchProbTable {
         switch terminalType {
         case .chord:
             // C: 验证是否为和弦音
-            return quality.chordIntervals.contains { (rootPC + $0) % 12 == pitchPC }
+            return ChordQualityAuthority.chordIntervals(forChordName: cleanName, quality: quality).contains { (rootPC + $0) % 12 == pitchPC }
             
         case .color:
             // L: 验证是否为色彩音
@@ -164,7 +164,7 @@ struct PitchProbTable {
             
         case .scale:
             // S: 验证是否为音阶音
-            return quality.scaleIntervals.contains { (rootPC + $0) % 12 == pitchPC }
+            return ChordQualityAuthority.scaleIntervals(forChordName: cleanName, quality: quality).contains { (rootPC + $0) % 12 == pitchPC }
             
         case .note:
             // H (Java T_NOTE): checkNote 直接 return true, 不做类型限制

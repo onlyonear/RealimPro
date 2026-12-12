@@ -94,7 +94,7 @@ final class LSTMStrategy: JazzImproStrategy {
         let quality = ChordQuality(chordName: block.name)
 
         var type = [Float](repeating: 0, count: 12)
-        for interval in quality.chordIntervals {   // spell-only，不含色彩
+        for interval in ChordQualityAuthority.chordIntervals(forChordName: block.name, quality: quality) {   // spell-only，不含色彩
             var idx = (rootPC + interval - bassPC) % 12
             if idx < 0 { idx += 12 }
             type[idx] = 1
@@ -109,7 +109,7 @@ final class LSTMStrategy: JazzImproStrategy {
         let rootPC = block.chordRootPC()
         let quality = ChordQuality(chordName: block.name)
         var row = [Float](repeating: 0, count: 12)
-        for interval in quality.chordIntervals {
+        for interval in ChordQualityAuthority.chordIntervals(forChordName: block.name, quality: quality) {
             row[((rootPC + interval) % 12 + 12) % 12] = 1
         }
         if colorEnabled {

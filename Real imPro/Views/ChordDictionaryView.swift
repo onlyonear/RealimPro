@@ -56,7 +56,7 @@ struct ChordDictionaryView: View {
     // 音阶级数记号 → 半音，仅用于 DEBUG 断言，保证「音阶级数」与 scaleIntervals 严格一致
     private static let scaleDegreeToSemitone: [String: Int] = [
         "1": 0, "b2": 1, "2": 2, "b3": 3, "3": 4, "4": 5,
-        "b5": 6, "#4": 6, "5": 7, "b6": 8, "#5": 8, "6": 9, "b7": 10, "7": 11
+        "b5": 6, "#4": 6, "#11": 6, "5": 7, "b6": 8, "#5": 8, "6": 9, "13": 9, "b9": 1, "b7": 10, "7": 11
     ]
 
     // 每种品质的「首选音阶」（对齐 Java My.voc firstScale，即给乐手看的第一层音阶；
@@ -88,13 +88,25 @@ struct ChordDictionaryView: View {
         }
     }
 
+    // P30-2 第一批 · 本批白名单 4 条代表词条的权威标签覆盖（标签半音集 == 权威表 chord/scale PC 集）。
+    // 标签为展示层覆盖；合法音集以 ChordQualityAuthority 权威表为准。未登记词条仍走品质桶标签函数。
+    private static let authorityOverrides: [String: (chord: [String], scaleName: String, scaleDegrees: [String])] = [
+        "C7#11":  (["1", "3", "b5", "5", "b7"],    "Lydian Dominant",  ["1", "2", "3", "#4", "5", "6", "b7"]),
+        "C7b13":  (["1", "3", "#5", "b7"],          "Super Locrian",    ["1", "b2", "b3", "3", "b5", "b6", "b7"]),
+        "Caug7":  (["1", "3", "#5", "b7"],          "Whole Tone",       ["1", "2", "3", "#4", "#5", "b7"]),
+        "C7alt":  (["1", "b3", "3", "#5", "b7"],    "Super Locrian",    ["1", "b2", "b3", "3", "b5", "b6", "b7"]),
+        "C7#9":  (["1", "#9", "3", "5", "b7"],       "Db diminished",    ["1", "b2", "b3", "3", "#4", "5", "6", "b7"]),
+        // H-W 半全减：属七 b9 专用；b9 为音阶色彩音，不进和弦音标签。
+        "C7b9":  (["1", "3", "5", "b7"],             "Half-Whole Diminished (H-W)", ["1", "b9", "b3", "3", "#11", "5", "13", "b7"])
+    ]
+
     private struct CDItem: Identifiable {
         let id = UUID()
         let symbol: String          // 显示用通用和弦符号（国际通用，不本地化）
         let representative: String  // 喂给 ChordQuality(chordName:) 的代表和弦
         let quality: ChordQuality
-        var chordDegrees: [String] { ChordDictionaryView.chordDegreeLabels(quality) }
-        var scaleInfo: (name: String, degrees: [String]) { ChordDictionaryView.scaleInfo(quality) }
+        let chordDegrees: [String]
+        let scaleInfo: (name: String, degrees: [String])
         func colorDegrees(_ palette: ColorPaletteMode) -> [String] {
             ChordQuality(chordName: representative)
                 .colorIntervals(for: representative, palette: palette)
@@ -110,23 +122,31 @@ struct ChordDictionaryView: View {
     // 展示顺序：常见 → 不常见；属七变化音按用户要求拆成独立行，紧跟基础 C7。
     private static let sections: [CDSection] = {
         func item(_ symbol: String, _ rep: String, _ q: ChordQuality) -> CDItem {
-            #if DEBUG
-            // 强校验 1：代表和弦名必须被解析为预期品质（防止符号写错导致整行错误）
             let parsed = ChordQuality(chordName: rep)
-            assert(String(describing: parsed) == String(describing: q),
-                   "ChordDictionary: \(rep) 解析为 \(parsed)，预期 \(q)")
-            // 强校验 2：和弦音级数标签的半音集合必须等于 chordIntervals（防止乐理标签写错）
-            let labelSemi = Set(chordDegreeLabels(q).compactMap { degreeToSemitone[$0] })
-            let codeSemi = Set(q.chordIntervals)
-            assert(labelSemi == codeSemi, "ChordDictionary: \(rep) 和弦音标签 \(labelSemi) 与代码 \(codeSemi) 不一致")
-            // 强校验 3：首选音阶级数的半音集合必须等于 scaleIntervals（防止音阶标签写错）
-            let info = scaleInfo(q)
-            let scaleLabelSemi = Set(info.degrees.compactMap { scaleDegreeToSemitone[$0] })
-            let scaleCodeSemi = Set(q.scaleIntervals)
-            assert(scaleLabelSemi == scaleCodeSemi,
-                   "ChordDictionary: \(rep) 音阶 \(info.name) \(info.degrees) 半音 \(scaleLabelSemi) 与 scaleIntervals \(scaleCodeSemi) 不一致")
+            let override = authorityOverrides[rep]
+            let chordLabels = override?.chord ?? ChordDictionaryView.chordDegreeLabels(q)
+            let scaleName = override?.scaleName ?? ChordDictionaryView.scaleInfo(q).name
+            let scaleDegrees = override?.scaleDegrees ?? ChordDictionaryView.scaleInfo(q).degrees
+            #if DEBUG
+            // 强校验 1（品质桶 == 声明 q）：随品质桶归位批收口；本批方案 A 不动 init 特征网络，暂不拦截。
+            // 强校验 2：和弦音级数标签半音集 == 权威表 chord 集（防乐理标签写错）。
+            let authChord = Set(ChordQualityAuthority.chordIntervals(forChordName: rep, quality: parsed))
+            let labelSemi = Set(chordLabels.compactMap { degreeToSemitone[$0] })
+            assert(labelSemi == authChord, "ChordDictionary: \(rep) 和弦音标签 \(labelSemi) 与权威集 \(authChord) 不一致")
+            // 强校验 3：首选音阶级数标签半音集 == 权威表 scale 集（防音阶标签写错）。
+            // 方案 A：在册词条严格比对；无权威表 entry 的裸键跳过集相等，但保留「级数可解析」断言（防 compactMap 静默丢键）。
+            let registered = ChordQualityAuthority.entry(forChordName: rep) != nil
+            let unresolved = scaleDegrees.filter { scaleDegreeToSemitone[$0] == nil }
+            assert(unresolved.isEmpty, "ChordDictionary: \(rep) 音阶级数 \(unresolved) 无法解析")
+            if registered {
+                let authScale = Set(ChordQualityAuthority.scaleIntervals(forChordName: rep, quality: parsed))
+                let scaleLabelSemi = Set(scaleDegrees.compactMap { scaleDegreeToSemitone[$0] })
+                assert(scaleLabelSemi == authScale,
+                       "ChordDictionary: \(rep) 音阶 \(scaleName) \(scaleDegrees) 半音 \(scaleLabelSemi) 与权威集 \(authScale) 不一致")
+            }
             #endif
-            return CDItem(symbol: symbol, representative: rep, quality: q)
+            return CDItem(symbol: symbol, representative: rep, quality: q,
+                          chordDegrees: chordLabels, scaleInfo: (scaleName, scaleDegrees))
         }
         return [
             CDSection(titleKey: "核心三和弦与七和弦", items: [

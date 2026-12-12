@@ -2,7 +2,7 @@
 //  BuiltinMelodyLibrary.swift
 //  Real imPro
 //
-//  内置「Classic Jazz / 经典爵士」公共领域曲库加载器（80 首，均发表于 1931 年及以前）。
+//  内置「Classic Melodies / 经典旋律」公共领域曲库加载器（22 首，均发表于 1931 年及以前）。
 //
 //  设计原则：
 //  1. 本文件【只引用】工程已有的类型（JazzSong / JazzPlaylist / GeneratedMeasure /
@@ -60,9 +60,9 @@ struct BuiltinClassicSong: Identifiable {
 
 /// 整个内置曲库
 struct BuiltinClassicLibrary {
-    /// 英文分组名："Classic Jazz"
+    /// 英文分组名："Classic Melodies"
     let name: String
-    /// 中文分组名："经典爵士"
+    /// 中文分组名："经典旋律"
     let nameZh: String
     let songs: [BuiltinClassicSong]
 
@@ -137,8 +137,8 @@ enum BuiltinMelodyLibrary {
         let songs = (dto.songs ?? []).map { SongConverter.convert($0) }
         guard !songs.isEmpty else { throw LoadError.empty }
         return BuiltinClassicLibrary(
-            name: dto.playlistName ?? "Classic Jazz",
-            nameZh: dto.playlistNameZh ?? "经典爵士",
+            name: dto.playlistName ?? "Classic Melodies",
+            nameZh: dto.playlistNameZh ?? "经典旋律",
             songs: songs
         )
     }

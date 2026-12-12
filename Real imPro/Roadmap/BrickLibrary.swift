@@ -1168,8 +1168,11 @@ extension JazzRoadmap {
             let (tree, dp, n) = parser.parseWithLabelsReturnDP(labels: labelsForKey, chordNames: chordNames)
 
             // 🔍 DEBUG: key=7 时打印 Sad-Cadence 匹配详情 (方案A 多值 dp)
+            // [Lick短曲越界修复 20261209] dp 维度为 n 行 ×(n+1) 列，下列固定下标最大到 dp[5][7]；
+            // 当和弦数 n<7（如 4 小节 Lick：n=4）时 dp[4]/dp[5] 行不存在，会 Index out of range 闪退。
+            // 短序列直接跳过这段仅针对长曲 iiø-V-i 排查的固定坐标打印，CYK 主流程不受影响。
             #if DEBUG
-            if key == 7 {
+            if key == 7, n >= 7 {
                 let hasIIV = dynProds.contains { $0.left == "iiø" && $0.right == "V" && $0.result == "iiø_V" }
                 let hasSad = dynProds.contains { $0.left == "iiø_V" && $0.right == "I" && $0.result.contains("Sad") }
                 let dp46str = dp[4][6].values.map { "\($0.brickName ?? "nil") cost=\($0.cost)" }.joined(separator: ", ")

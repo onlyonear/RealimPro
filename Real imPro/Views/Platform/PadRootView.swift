@@ -230,6 +230,11 @@ struct PadRootView: View {
         BuiltinForSoloistLibrary()
     }
 
+    /// [Jazz Standards] 加载内置标准曲纯和弦骨架库（随包 JSON）
+    private static func loadStandardsLibrary() -> BuiltinStandardsLibrary? {
+        try? BuiltinStandardsLoader.load()
+    }
+
     /// 内置单曲稳定键（与去重口径一致：标题|作曲家，忽略大小写与首尾空格）
     private func builtinSongKey(_ song: JazzSong) -> String {
         "\(song.title.trimmingCharacters(in: .whitespaces).lowercased())|\(song.composer.trimmingCharacters(in: .whitespaces).lowercased())"
@@ -290,6 +295,45 @@ struct PadRootView: View {
         }
     }
 
+    /// [Jazz Standards] 固定插到 Practice(Exercises) 之后、Classic Melodies 之前（固定不可隐藏）
+    private func installStandardsPlaylistIfNeeded() {
+        guard let lib = standardsLibrary else { return }
+        let playlist = lib.playlist
+
+        if let idx = playlists.firstIndex(where: { $0.name == playlist.name }) {
+            playlists[idx] = playlist   // 已存在则刷新
+        } else {
+            // 优先插到 Practice(Exercises) 之后；Practice 不存在则插到 Classic Melodies 前面；都没有则 My Songs 之后
+            if let practiceIdx = playlists.firstIndex(where: { $0.name == practiceLibrary?.name }) {
+                playlists.insert(playlist, at: practiceIdx + 1)
+            } else if let classicIdx = playlists.firstIndex(where: { $0.name == builtinLibrary?.name }) {
+                playlists.insert(playlist, at: classicIdx)
+            } else {
+                playlists.insert(playlist, at: 1)
+            }
+        }
+    }
+
+    /// 按固定顺序校正内置组位置：My Songs → Exercises → Jazz Standards → Classic Melodies →（导入组/Lick 保持原相对顺序）。
+    /// install 命中已存在组仅原位刷新，老用户顺序不会自动纠正，故启动安装后统一重排兜底。
+    private func reorderBuiltinPlaylists() {
+        guard let mySongs = playlists.first else { return }
+        let order = [practiceLibrary?.name, standardsLibrary?.name, builtinLibrary?.name].compactMap { $0 }
+        var builtin: [JazzPlaylist] = []
+        var rest: [JazzPlaylist] = []
+        for pl in playlists where pl.id != mySongs.id {
+            if order.contains(pl.name) {
+                builtin.append(pl)
+            } else {
+                rest.append(pl)
+            }
+        }
+        builtin.sort { a, b in
+            (order.firstIndex(of: a.name) ?? 0) < (order.firstIndex(of: b.name) ?? 0)
+        }
+        playlists = [mySongs] + builtin + rest
+    }
+
     /// 隐藏内置整组（UserDefaults 持久化 + 从内存移除，可经底部菜单恢复）
     private func hideBuiltinPlaylist(named name: String) {
         hiddenBuiltinPlaylistNames.insert(name)
@@ -323,12 +367,12 @@ struct PadRootView: View {
 
     /// 统一稳定 key（标题+作曲家，不区分大小写，去空格）；歌单去重与外部旋律绑定共用同一口径
     private static func normalizedSongKey(title: String, composer: String) -> String {
-        "\(title.trimmingCharacters(in: .whitespaces).lowercased())|\(composer.trimmingCharacters(in: .whitespaces).lowercased())"
+        SongDedupKey.normalized(title: title, composer: composer)
     }
 
     /// 统一去重 key（标题+作曲家，不区分大小写，去空格）
     private func dedupKey(for song: JazzSong) -> String {
-        Self.normalizedSongKey(title: song.title, composer: song.composer)
+        SongDedupKey.normalized(title: song.title, composer: song.composer)
     }
 
     // MARK: 导入即命名分组（排在 My Songs / 内置 Practice / Classic Jazz 之后）
@@ -337,6 +381,7 @@ struct PadRootView: View {
         let builtinNames: [String] = [
             practiceLibrary?.name,   // [Practice] 内置组
             forSoloistLibrary?.name, // [For Soloist] 内置组
+            standardsLibrary?.name,  // [Jazz Standards] 内置组
             builtinLibrary?.name     // Classic Jazz
         ].compactMap { $0 }
         
@@ -805,6 +850,194 @@ struct PadRootView: View {
         showImportResultAlert = hasMixed || hasSkipped || !hasNew || (importReportNote != nil)
     }
 
+    // MARK: - Lick Collection B1
+
+    /// 进入 Lick 编辑器前停止主曲回放并复位主曲传输 UI（不清 generatedSolo /
+    /// 歌单 / 主曲数据；退出编辑器后不自动恢复播放）。host 经 onWillEnterEditor 回调。
+    private func resetMainTransportForLick() {
+        JazzMidiPlayer.shared.stop()
+        isPlaying = false
+        isPaused = false
+        playingNoteId = ""
+        activeMidiNotes = []
+        startMeasureIndex = 0
+    }
+
+    // MARK: - [Lick Collection] 歌单接入
+
+    /// 内置 demo 播种标志；仅在内置文档全部落盘后置位（防复活）。
+    private static let lickBuiltinDemoSeededKey = "lickBuiltinDemoSeeded_v3"
+
+    private func installLickPlaylistIfNeeded() {
+        let stored = lickStore.loadSongs()
+        lickSongs = stored
+        if !UserDefaults.standard.bool(forKey: Self.lickBuiltinDemoSeededKey) {
+            seedBuiltinLickDemos()
+        }
+        reconcileLickPlaylistIntoMemory()
+    }
+
+    /// 版本回填播种随包内置 Lick demo：内置资产跟随包内最新版，命中已有 UUID 也用包内文档覆盖。
+    /// 顺序：先落源文档成功 → 再 mapper（固定 revision 1）→ 再 upsert；任一落盘失败不置位，下次启动幂等重试。
+    /// 用户自存 Lick（UUID 不在内置集合）不进本循环，不受影响。
+    private func seedBuiltinLickDemos() {
+        guard let docs = try? BuiltinLickDemoLoader.documents() else {
+            os_log("⚠️ [Lick] 内置 demo 资源解码失败，本次不播种")
+            return
+        }
+        var persisted = true
+        for doc in docs {
+            // C3 顺序：先落源文档，成功后再出条目；失败不覆盖旧条目。
+            guard (try? lickStore.saveDocument(doc)) != nil,
+                  let song = try? LickScoreToPlaylistMapper.song(from: doc, revision: 1) else {
+                os_log("⚠️ [Lick] 内置 demo 落盘失败: %{public}@", doc.title)
+                persisted = false
+                continue
+            }
+            lickSongs = lickStore.upsert(song)
+        }
+        if persisted {
+            UserDefaults.standard.set(true, forKey: Self.lickBuiltinDemoSeededKey)
+        }
+    }
+
+    /// 把 lickSongs 同步进内存 playlists（展示 + 旋律 owner 命中）；已存在同名组原位刷新，不重排。
+    private func reconcileLickPlaylistIntoMemory() {
+        let group = JazzPlaylist(name: lickPlaylistName, songs: lickSongs)
+        if let idx = playlists.firstIndex(where: { $0.name == lickPlaylistName }) {
+            playlists[idx] = group
+        } else {
+            // Lick Collection 固定排在歌单末尾（My Songs / 内置组 / 导入组之后）
+            let insertAt = playlists.count
+            playlists.insert(group, at: insertAt)
+        }
+    }
+
+    /// 启动时用 adapter 现算 Lick 旋律索引；独立于导入目录读取成败（C2）。
+    /// Lick 旋律进主谱前复用 TradingNoteTagger 打四色分类标签（和弦音/色彩/趋近/外音），
+    /// 与 solo/Trading 链路同一套 tagger；纯函数、瞬态、不进持久化。
+    private static func taggedLickMeasures(for document: LickEditorDocument) -> [GeneratedMeasure]? {
+        guard let raw = try? LickPlaybackAdapter.measures(for: document) else { return nil }
+        return TradingNoteTagger.tag(raw)
+    }
+
+    private func rebuildLickMelodiesIntoIndex() {
+        // 先清空本歌单旧标题键，避免回填/改名后残留旧旋律键。
+        externalMelodies[lickPlaylistName] = nil
+        externalRawMelodies[lickPlaylistName] = nil
+        externalAnnotations[lickPlaylistName] = nil
+        externalMeasureMaps[lickPlaylistName] = nil
+        for song in lickSongs {
+            guard let doc = lickStore.loadDocument(id: song.lickDocumentID ?? song.id) else {
+                os_log("⚠️ [Lick] 缺源文档: %{public}@", song.title)
+                continue
+            }
+            guard let measures = Self.taggedLickMeasures(for: doc) else { continue }
+            let key = SongDedupKey.normalized(title: song.title, composer: song.composer)
+            var inner = externalMelodies[lickPlaylistName] ?? [:]
+            inner[key] = measures
+            externalMelodies[lickPlaylistName] = inner
+        }
+    }
+
+    /// Save 提交事务（N2 时序；throws 不半提交）。
+    private func submitLickToCollection(_ document: LickEditorDocument) -> Bool {
+        let oldSong = lickStore.song(byDocumentID: document.id)
+        let oldRevision = oldSong?.lickRevision ?? 0
+        let oldKey = oldSong.map { SongDedupKey.normalized(title: $0.title, composer: $0.composer) }
+
+        // C1 提交前一次性规范化署名：草稿期允许临时空串（reducer 不实时回退），
+        // 落库/入条目前 trim 首尾空白，空串回退默认；不回写模型结构、不进去重键计算。
+        var document = document
+        let trimmedComposer = document.composer.trimmingCharacters(in: .whitespacesAndNewlines)
+        document.composer = trimmedComposer.isEmpty ? LickBlankLickSpec.defaultComposer : trimmedComposer
+
+        guard let measures = Self.taggedLickMeasures(for: document) else {
+            os_log("⚠️ [Lick] adapter 重算旋律失败，未提交: %{public}@", document.title)
+            return false
+        }
+
+        let newSong: JazzSong
+        do {
+            newSong = try LickScoreToPlaylistMapper.song(from: document, revision: oldRevision + 1)
+        } catch {
+            os_log("⚠️ [Lick] 和声映射失败，未提交: %{public}@", error.localizedDescription)
+            return false
+        }
+
+        let newKey = SongDedupKey.normalized(title: newSong.title, composer: newSong.composer)
+
+        // C3：先存源文档成功，再动内存键与条目，避免磁盘失败时半提交。
+        do { try lickStore.saveDocument(document) } catch {
+            os_log("⚠️ [Lick] 源文档保存失败，未提交条目: %{public}@", error.localizedDescription)
+            return false
+        }
+
+        var inner = externalMelodies[lickPlaylistName] ?? [:]
+        if let oldKey = oldKey, oldKey != newKey { inner.removeValue(forKey: oldKey) }
+        inner[newKey] = measures
+        externalMelodies[lickPlaylistName] = inner
+        if let oldKey = oldKey, oldKey != newKey {
+            externalRawMelodies[lickPlaylistName]?.removeValue(forKey: oldKey)
+            externalAnnotations[lickPlaylistName]?.removeValue(forKey: oldKey)
+            externalMeasureMaps[lickPlaylistName]?.removeValue(forKey: oldKey)
+        }
+
+        let refreshed = lickStore.upsert(newSong)
+        lickSongs = refreshed
+        reconcileLickPlaylistIntoMemory()
+
+        selectedSong = newSong
+        return true
+    }
+
+    /// 回编：载入源文档并经 Host binding 打开编辑器。
+    private func editLickSong(_ song: JazzSong) {
+        guard let id = song.lickDocumentID,
+              let doc = lickStore.loadDocument(id: id) else {
+            os_log("⚠️ [Lick] 回编缺文档: %{public}@", song.title)
+            return
+        }
+        pendingLickEdit = doc
+    }
+
+    /// 删除 Lick 条目：清四字典键 + Store 删条目与源文档；不进废纸篓。
+    private func deleteLickSong(_ song: JazzSong) {
+        // C5：一期条目均带 lickDocumentID；兜底 song.id 仅防御。
+        let id = song.lickDocumentID ?? song.id
+        let key = SongDedupKey.normalized(title: song.title, composer: song.composer)
+        externalMelodies[lickPlaylistName]?.removeValue(forKey: key)
+        externalRawMelodies[lickPlaylistName]?.removeValue(forKey: key)
+        externalAnnotations[lickPlaylistName]?.removeValue(forKey: key)
+        externalMeasureMaps[lickPlaylistName]?.removeValue(forKey: key)
+        lickStore.delete(id: id)
+        lickSongs = lickStore.loadSongs()
+        reconcileLickPlaylistIntoMemory()
+        if let sel = selectedSong, sel.id == song.id {
+            selectedSong = lickSongs.first
+        }
+    }
+
+    /// Lick 编辑器门面视图（抽为属性，避免巨型 body 内联构造触发类型推断超时）。
+    private var lickEditorHost: some View {
+        LickEditorHost(
+            viewModel: lickEditorViewModel,
+            transport: JazzMidiPlayer.shared,
+            onDismiss: { },
+            styleRawValue: selectedStyle.rawValue,
+            onWillEnterEditor: { resetMainTransportForLick() },
+            initialInstrument: soloInstrument,
+            onSaveToCollection: { doc in
+                if submitLickToCollection(doc) {
+                    // 入库成功后清掉对应草稿残留；回编已有条目时草稿目录无此文件，删除安全返回。
+                    lickEditorViewModel.deleteDraft(id: doc.id)
+                }
+            },
+            showWizard: $showNewLickWizard,
+            pendingEditDocument: $pendingLickEdit
+        )
+    }
+
     /// 从 irealb:// 链接提取歌单名：=== 分隔的第一段若不是一首合法歌曲（字段不足）即为歌单名
     private func playlistName(fromIRealURL urlString: String) -> String? {
         var s = urlString
@@ -850,6 +1083,19 @@ struct PadRootView: View {
     @State private var importedTotalCount = 0
     @State private var showFilePicker = false        // 🌟 系统文件选择器
     @State private var isLoadingFile = false         // 🌟 文件导入 loading
+    // Lick Collection B1：仅 iPad 暴露空白草稿向导与全屏编辑器；不进入主曲/歌单状态。
+    @State private var showNewLickWizard = false
+    @StateObject private var lickEditorViewModel = LickEditorViewModel()
+    /// [Lick Collection] 持久化边界（条目 UserDefaults + 源文档目录）。
+    private let lickStore = LickCollectionStore()
+    /// [Lick Collection] 内存内条目（独立于 playlists[0]/imported；展示组由 reconcile 同步进内存 playlists）。
+    @State private var lickSongs: [JazzSong] = []
+    /// [Lick Collection] 待回编文档（binding 传给 Host 驱动 cover）。
+    @State private var pendingLickEdit: LickEditorDocument? = nil
+    /// 旋律字典 owner 键：跟随运行时本地化组名（外审 N1）。"lick" 仅作逻辑标识，不当字典键。
+    private var lickPlaylistName: String {
+        NSLocalizedString("Lick Collection", comment: "")
+    }
     @State private var fileImportError: String? = nil // 🌟 文件级错误消息
     @State private var importReportNote: String? = nil // MusicXML 成功导入说明（风格/速度）
     @State private var showFileReadError = false     // 文件选择器物化失败（iCloud 未下载等）
@@ -863,6 +1109,8 @@ struct PadRootView: View {
     @State private var practiceLibrary: BuiltinPracticeLibrary? = PadRootView.loadPracticeLibrary()
     // [For Soloist] 内置大师适配曲集（11 首纯和弦骨架，固定不可隐藏，无 Bundle 依赖）
     @State private var forSoloistLibrary: BuiltinForSoloistLibrary? = PadRootView.loadForSoloistLibrary()
+    // [Jazz Standards] 内置标准曲纯和弦骨架（99 首，固定不可隐藏/不可删，随包 JSON）
+    @State private var standardsLibrary: BuiltinStandardsLibrary? = PadRootView.loadStandardsLibrary()
 
     /// For Soloist 歌曲 id → 大师友好名（供 SidebarView 区分同名版本）
     private var soloistMasterMap: [UUID: String] {
@@ -955,19 +1203,32 @@ struct PadRootView: View {
             return displayedMeasures
         }
 
-        // worker 多遍数据恰好匹配当前 repeatCount → 复用独立即兴
-        if measuresPerRepeat == perRepeat, playbackMeasures.count == passes * perRepeat {
+        // [Repeat 源隔离 20261209] worker 多遍独立即兴缓存只归属 Solo 标签：
+        // 仅 Solo 源、且遍数/小节数匹配才复用；Original 原旋律重复 N 遍一律不复用，
+        // 否则小节数相同时会把生成时的 Solo 多遍缓存回放成 Original（2X 串音根因，日志 2940/618 取证）。
+        if !showOriginalMelody,
+           measuresPerRepeat == perRepeat, playbackMeasures.count == passes * perRepeat {
             currentRepeatIndex = 0
             return playbackMeasures
         }
 
-        // 纯伴奏/未生成或遍数不匹配 → 同一份 displayedMeasures 重复 N 遍
-        let solo = (0..<passes).flatMap { _ in displayedMeasures }
-        playbackMeasures = solo
+        // 当前显示源复制 N 遍拼接
+        let repeated = (0..<passes).flatMap { _ in displayedMeasures }
+
+        if showOriginalMelody {
+            // Original：同一份原旋律重复 N 遍，局部拼接即可；不写 Solo 的 worker 多遍缓存
+            // （playbackMeasures/measuresPerRepeat/generatedSoloRepeats 保留 Solo 生成结果），
+            // 避免原旋律副本覆盖每遍独立即兴，也避免切回 Solo 时误复用 orig 缓存。
+            currentRepeatIndex = 0
+            return repeated
+        }
+
+        // Solo：写 worker 多遍缓存（每遍独立即兴 / 单遍复制）
+        playbackMeasures = repeated
         measuresPerRepeat = perRepeat
         generatedSoloRepeats = Array(repeating: displayedMeasures, count: passes)
         currentRepeatIndex = 0
-        return solo
+        return repeated
     }
 
     // MARK: - 设置面板开关
@@ -2445,6 +2706,9 @@ struct PadRootView: View {
         GeometryReader { geometry in
             NavigationStack {
                 VStack(spacing: 0) {
+                    // Lick 编辑器门面：向导 sheet → 编辑器 cover 路由内聚于此（M3a）。
+                    lickEditorHost
+
                     // 顶部工具栏（一直都有侧边栏按钮）
                 topToolbar
                 
@@ -2472,8 +2736,11 @@ struct PadRootView: View {
                                 selectedSong: $selectedSong,
                                 onImportFromFile: { showFilePicker = true },
                                 onImportFromLink: { showImportSheet = true },
+                                onNewBlankLick: { showNewLickWizard = true },
                                 builtinPlaylistName: builtinLibrary?.name,
                                 forSoloistPlaylistName: forSoloistLibrary?.name,
+                                standardsPlaylistName: standardsLibrary?.name,
+                                practicePlaylistName: practiceLibrary?.name,
                                 forSoloistMaster: soloistMasterMap,
                                 onDeleteBuiltinSong: { song in hideBuiltinSong(song) },
                                 onHideBuiltinPlaylist: { name in hideBuiltinPlaylist(named: name) },
@@ -2485,7 +2752,9 @@ struct PadRootView: View {
                                 onClearMySongs: { clearMySongsToTrash() },
                                 onRestoreTrashItem: { item in restoreTrashItem(item) },
                                 onDeleteTrashItem: { item in permanentlyDeleteTrashItem(item) },
-                                onEmptyTrash: { emptyTrash() }
+                                onEmptyTrash: { emptyTrash() },
+                                onDeleteLickSong: { song in deleteLickSong(song) },
+                                builtinLickDemoIDs: BuiltinLickDemoLoader.builtinDemoDocumentIDs
                             )
                             .frame(width: 280)
                             .background(Color(.systemBackground))
@@ -2504,8 +2773,11 @@ struct PadRootView: View {
                                 selectedSong: $selectedSong,
                                 onImportFromFile: { showFilePicker = true },
                                 onImportFromLink: { showImportSheet = true },
+                                onNewBlankLick: { showNewLickWizard = true },
                                 builtinPlaylistName: builtinLibrary?.name,
                                 forSoloistPlaylistName: forSoloistLibrary?.name,
+                                standardsPlaylistName: standardsLibrary?.name,
+                                practicePlaylistName: practiceLibrary?.name,
                                 forSoloistMaster: soloistMasterMap,
                                 onDeleteBuiltinSong: { song in hideBuiltinSong(song) },
                                 onHideBuiltinPlaylist: { name in hideBuiltinPlaylist(named: name) },
@@ -2517,7 +2789,9 @@ struct PadRootView: View {
                                 onClearMySongs: { clearMySongsToTrash() },
                                 onRestoreTrashItem: { item in restoreTrashItem(item) },
                                 onDeleteTrashItem: { item in permanentlyDeleteTrashItem(item) },
-                                onEmptyTrash: { emptyTrash() }
+                                onEmptyTrash: { emptyTrash() },
+                                onDeleteLickSong: { song in deleteLickSong(song) },
+                                builtinLickDemoIDs: BuiltinLickDemoLoader.builtinDemoDocumentIDs
                             )
                             .frame(width: 280)
                             .transition(.move(edge: .leading))
@@ -2731,6 +3005,9 @@ struct PadRootView: View {
         }
         // 启动时默认选中第一首歌
         .onAppear {
+            #if DEBUG
+            NSLog("🌐 [Lick DIAG] onAppear enter t=%.3f", CACurrentMediaTime())
+            #endif
             // [MIDI Passthrough] 启动常驻直通引擎：检测到键盘即发声、零渲染（单例首次访问建立独立 client）
             _ = MIDIPassthrough.engine
             // 音频中断（来电/Siri/闹钟）或耳机拔出时，同步播放按钮状态（与用户手动点暂停同语义）
@@ -2739,10 +3016,21 @@ struct PadRootView: View {
                 self.isPaused = isPaused
             }
             installPracticePlaylistIfNeeded()   // [Practice] 把练习曲集插到 My Songs 之后、Classic 之前
-            installForSoloistPlaylistIfNeeded() // [For Soloist] 把大师适配曲集插到 Practice 之后、Classic 之前
+            // [隐藏] For Soloist 歌单本批不暴露；install 方法、BuiltinForSoloistLibrary 与 Soloist 引擎/百科/徽章/门控全部保留备用
+            // installForSoloistPlaylistIfNeeded()
+            installStandardsPlaylistIfNeeded()  // [Jazz Standards] 插到 For Soloist 之后、Classic 之前
             installBuiltinPlaylistIfNeeded()   // 把 Classic Jazz 追加到 My Songs 之后
             installImportedPlaylistsIfNeeded() // 用户导入的命名歌单排在 Classic Jazz 之后
+            installLickPlaylistIfNeeded()      // [Lick Collection] 内置组组装完后插到末尾；已存在原地刷新
+            reorderBuiltinPlaylists()           // 固定顺序兜底重排：My Songs → Exercises → Standards → Classic → 导入/Lick
+            #if DEBUG
+            NSLog("🌐 [Lick DIAG] onAppear installs done t=%.3f", CACurrentMediaTime())
+            #endif
             loadExternalMelodies()             // 重建外部导入旋律索引
+            rebuildLickMelodiesIntoIndex()     // [Lick Collection] adapter 现算，独立于导入目录成败（C2）
+            #if DEBUG
+            NSLog("🌐 [Lick DIAG] onAppear loadExternalMelodies done t=%.3f", CACurrentMediaTime())
+            #endif
             cleanupOrphanedMelodyFiles()       // 后台清理无引用的 ImportedMelodies 文件
             if selectedSong == nil {
                 selectedSong = currentPlaylist.songs.first
@@ -2752,6 +3040,9 @@ struct PadRootView: View {
                 selectedKey = song.key
                 selectedStyle = matchStyleMode(from: song.style)
             }
+            #if DEBUG
+            NSLog("🌐 [Lick DIAG] onAppear exit t=%.3f", CACurrentMediaTime())
+            #endif
         }
         #if DEBUG
         .task {
@@ -3456,7 +3747,7 @@ struct PadRootView: View {
 
                                         if passIdx != self.currentRepeatIndex {
                                             self.currentRepeatIndex = passIdx
-                                            if passIdx < self.generatedSoloRepeats.count {
+                                            if !self.showOriginalMelody, passIdx < self.generatedSoloRepeats.count {
                                                 self.generatedSolo = self.generatedSoloRepeats[passIdx]
                                                 self.soloVersion = UUID()   // [Repeat fix] 触发 WebView updateSheetMusic 重绘，否则数据变画面不变
                                             }
@@ -3734,6 +4025,7 @@ struct PadRootView: View {
                                         // 【UI 优化】单击即弹出下拉菜单（原为长按 contextMenu，用户难以发现）。
                                         // 选择逻辑：点未选中的模式 → 切换并显示；点当前已显示的模式 → 关闭；
                                         // 另提供显式「隐藏分析」入口。
+                                        HStack(spacing: 8) {
                                         Menu {
                                             Button {
                                                 triggerImpactHaptic(.light)
@@ -3787,9 +4079,30 @@ struct PadRootView: View {
                                                 .frame(width: 44, height: 44)   // 保留 44pt 透明热区，视觉圆保持 30pt
                                                 .contentShape(Rectangle())
                                         }
+                                        .help(NSLocalizedString("显示/隐藏级数分析", comment: ""))
+
+                                            // Lick 回编入口：仅可回编 Lick（带 lickDocumentID）显示；复用既有 editLickSong 链路
+                                            if let sel = selectedSong, sel.lickDocumentID != nil {
+                                                Button {
+                                                    triggerImpactHaptic(.light)
+                                                    editLickSong(sel)
+                                                } label: {
+                                                    Image(systemName: "pencil")
+                                                        .font(.system(size: 18))
+                                                        .foregroundColor(.gray)
+                                                        .frame(width: 30, height: 30)
+                                                        .background(.ultraThinMaterial)
+                                                        .clipShape(Circle())
+                                                        .frame(width: 44, height: 44)
+                                                        .contentShape(Rectangle())
+                                                }
+                                                .buttonStyle(.plain)
+                                                .help(NSLocalizedString("编辑 Lick", comment: ""))
+                                                .accessibilityLabel(NSLocalizedString("编辑 Lick", comment: ""))
+                                            }
+                                        }
                                         .padding(.top, 8)
                                         .padding(.leading, 12)
-                                        .help(NSLocalizedString("显示/隐藏级数分析", comment: ""))
                                     }
                                 }
                                 .overlay(alignment: .topTrailing) {
@@ -4294,12 +4607,25 @@ private extension PadRootView {
     let pc = ((midiPitch % 12) + 12) % 12
     
     // 和弦音: root, 3rd, 5th, 7th (含alt如 b5, #5)
-    let chordPCs = Set(quality.chordIntervals.map { ($0 + rpc) % 12 })
+    let chordPCs = Set(ChordQualityAuthority.chordIntervals(forChordName: chordName, quality: quality).map { ($0 + rpc) % 12 })
     if chordPCs.contains(pc) { return .chordTone }
     // D4: 染色跟随用户选择的色彩档位（full 时 b9/#9 等全量变化音也归为绿色色彩音，做到看到=听到）
     // [旧码封存 P1.5] let viewPalette = ColorPaletteMode(rawValue: colorModeRaw) ?? .conservative
     let viewPalette = effectiveDisplayPalette
-    let colorPCs = Set(quality.colorIntervals(for: chordName, palette: viewPalette).map { ($0 + rpc) % 12 })
+    let colorBase: [Int]
+    if viewPalette == .full {
+        // full：维持现状 = conservative ∪ 权威色 / Java 全量粗桶（R2 并集，只增不减）
+        colorBase = quality.colorIntervals(for: chordName, palette: .full)
+    } else {
+        // Conservative（对齐 Coloration.classify R2）：保守池 ∪ 权威词条色；权威色为空则回保守池。
+        // 修复 L34 遗漏：此前非 full 只取保守族池、未并权威色，裸小 m 键 b7=10 出骨干后被误标红外音。
+        let authorityColor = ChordQualityAuthority.entry(forChordName: chordName)?.color ?? []
+        let conservativeBase = quality.colorIntervals(for: chordName, palette: .conservative)
+        colorBase = authorityColor.isEmpty
+            ? conservativeBase
+            : Array(Set(conservativeBase).union(Set(authorityColor))).sorted()
+    }
+    let colorPCs = Set(colorBase.map { ($0 + rpc) % 12 })
     if colorPCs.contains(pc) { return .colorTone }
     // 非和弦/色彩音不做事后推断 — 趋近音由 Grammar 终端类型唯一决定
     return .foreignTone

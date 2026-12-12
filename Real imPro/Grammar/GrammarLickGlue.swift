@@ -688,7 +688,7 @@ enum LightPostProcessor {
         let quality = ChordQuality(chordName: cleanName)
         let rootPC = getRootPCForRectify(cleanName)
         // includeColor=true 时合法集合 = 和弦音 + 色彩音（对齐 Java usableTones = spell + color），去重保序
-        var intervals = quality.chordIntervals
+        var intervals = ChordQualityAuthority.chordIntervals(forChordName: cleanName, quality: quality)
         if includeColor {
             var seen = Set(intervals)
             for c in quality.colorIntervals(for: cleanName, palette: palette) where !seen.contains(c) {

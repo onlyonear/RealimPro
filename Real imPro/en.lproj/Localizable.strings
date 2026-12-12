@@ -123,7 +123,7 @@
 // [20260916] 侧栏播放列表删除/废纸篓（补齐此前漏翻，英文环境不再回退显示中文 key）
 "删除列表" = "Delete Playlist";
 "隐藏列表" = "Hide Playlist";
-"恢复经典爵士" = "Restore Classic Jazz";
+"恢复经典旋律" = "Restore Classic Melodies";
 "恢复" = "Restore";
 "永久删除" = "Delete Forever";
 "废纸篓" = "Trash";

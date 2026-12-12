@@ -238,6 +238,11 @@ struct PhoneRootView: View {
         BuiltinForSoloistLibrary()
     }
 
+    /// [Jazz Standards] 加载内置标准曲纯和弦骨架库（随包 JSON）
+    private static func loadStandardsLibrary() -> BuiltinStandardsLibrary? {
+        try? BuiltinStandardsLoader.load()
+    }
+
     /// 内置单曲稳定键（与去重口径一致：标题|作曲家，忽略大小写与首尾空格）
     private func builtinSongKey(_ song: JazzSong) -> String {
         "\(song.title.trimmingCharacters(in: .whitespaces).lowercased())|\(song.composer.trimmingCharacters(in: .whitespaces).lowercased())"
@@ -298,6 +303,45 @@ struct PhoneRootView: View {
         }
     }
 
+    /// [Jazz Standards] 固定插到 Practice(Exercises) 之后、Classic Melodies 之前（固定不可隐藏）
+    private func installStandardsPlaylistIfNeeded() {
+        guard let lib = standardsLibrary else { return }
+        let playlist = lib.playlist
+
+        if let idx = playlists.firstIndex(where: { $0.name == playlist.name }) {
+            playlists[idx] = playlist   // 已存在则刷新
+        } else {
+            // 优先插到 Practice(Exercises) 之后；Practice 不存在则插到 Classic Melodies 前面；都没有则 My Songs 之后
+            if let practiceIdx = playlists.firstIndex(where: { $0.name == practiceLibrary?.name }) {
+                playlists.insert(playlist, at: practiceIdx + 1)
+            } else if let classicIdx = playlists.firstIndex(where: { $0.name == builtinLibrary?.name }) {
+                playlists.insert(playlist, at: classicIdx)
+            } else {
+                playlists.insert(playlist, at: 1)
+            }
+        }
+    }
+
+    /// 按固定顺序校正内置组位置：My Songs → Exercises → Jazz Standards → Classic Melodies →（导入组保持原相对顺序）。
+    /// install 命中已存在组仅原位刷新，老用户顺序不会自动纠正，故启动安装后统一重排兜底。
+    private func reorderBuiltinPlaylists() {
+        guard let mySongs = playlists.first else { return }
+        let order = [practiceLibrary?.name, standardsLibrary?.name, builtinLibrary?.name].compactMap { $0 }
+        var builtin: [JazzPlaylist] = []
+        var rest: [JazzPlaylist] = []
+        for pl in playlists where pl.id != mySongs.id {
+            if order.contains(pl.name) {
+                builtin.append(pl)
+            } else {
+                rest.append(pl)
+            }
+        }
+        builtin.sort { a, b in
+            (order.firstIndex(of: a.name) ?? 0) < (order.firstIndex(of: b.name) ?? 0)
+        }
+        playlists = [mySongs] + builtin + rest
+    }
+
     /// 隐藏内置整组（UserDefaults 持久化 + 从内存移除，可经底部菜单恢复）
     private func hideBuiltinPlaylist(named name: String) {
         hiddenBuiltinPlaylistNames.insert(name)
@@ -345,6 +389,7 @@ struct PhoneRootView: View {
         let builtinNames: [String] = [
             practiceLibrary?.name,   // [Practice] 内置组
             forSoloistLibrary?.name, // [For Soloist] 内置组
+            standardsLibrary?.name,  // [Jazz Standards] 内置组
             builtinLibrary?.name     // Classic Jazz
         ].compactMap { $0 }
         
@@ -871,6 +916,8 @@ struct PhoneRootView: View {
     @State private var practiceLibrary: BuiltinPracticeLibrary? = PhoneRootView.loadPracticeLibrary()
     // [For Soloist] 内置大师适配曲集（11 首纯和弦骨架，固定不可隐藏，无 Bundle 依赖）
     @State private var forSoloistLibrary: BuiltinForSoloistLibrary? = PhoneRootView.loadForSoloistLibrary()
+    // [Jazz Standards] 内置标准曲纯和弦骨架（99 首，固定不可隐藏/不可删，随包 JSON）
+    @State private var standardsLibrary: BuiltinStandardsLibrary? = PhoneRootView.loadStandardsLibrary()
 
     /// For Soloist 歌曲 id → 大师友好名（供 SidebarView 区分同名版本）
     private var soloistMasterMap: [UUID: String] {
@@ -2483,6 +2530,8 @@ struct PhoneRootView: View {
                                 onImportFromLink: { showImportSheet = true },
                                 builtinPlaylistName: builtinLibrary?.name,
                                 forSoloistPlaylistName: forSoloistLibrary?.name,
+                                standardsPlaylistName: standardsLibrary?.name,
+                                practicePlaylistName: practiceLibrary?.name,
                                 forSoloistMaster: soloistMasterMap,
                                 onDeleteBuiltinSong: { song in hideBuiltinSong(song) },
                                 onHideBuiltinPlaylist: { name in hideBuiltinPlaylist(named: name) },
@@ -2515,6 +2564,8 @@ struct PhoneRootView: View {
                                 onImportFromLink: { showImportSheet = true },
                                 builtinPlaylistName: builtinLibrary?.name,
                                 forSoloistPlaylistName: forSoloistLibrary?.name,
+                                standardsPlaylistName: standardsLibrary?.name,
+                                practicePlaylistName: practiceLibrary?.name,
                                 forSoloistMaster: soloistMasterMap,
                                 onDeleteBuiltinSong: { song in hideBuiltinSong(song) },
                                 onHideBuiltinPlaylist: { name in hideBuiltinPlaylist(named: name) },
@@ -2748,9 +2799,12 @@ struct PhoneRootView: View {
                 self.isPaused = isPaused
             }
             installPracticePlaylistIfNeeded()   // [Practice] 把练习曲集插到 My Songs 之后、Classic 之前
-            installForSoloistPlaylistIfNeeded() // [For Soloist] 把大师适配曲集插到 Practice 之后、Classic 之前
+            // [隐藏] For Soloist 歌单本批不暴露；install 方法、BuiltinForSoloistLibrary 与 Soloist 引擎/百科/徽章/门控全部保留备用
+            // installForSoloistPlaylistIfNeeded()
+            installStandardsPlaylistIfNeeded()  // [Jazz Standards] 插到 For Soloist 之后、Classic 之前
             installBuiltinPlaylistIfNeeded()   // 把 Classic Jazz 追加到 My Songs 之后
             installImportedPlaylistsIfNeeded() // 用户导入的命名歌单排在 Classic Jazz 之后
+            reorderBuiltinPlaylists()           // 固定顺序兜底重排：My Songs → Exercises → Standards → Classic → 导入组
             loadExternalMelodies()             // 重建外部导入旋律索引
             cleanupOrphanedMelodyFiles()       // 后台清理无引用的 ImportedMelodies 文件
             if selectedSong == nil {
@@ -4341,12 +4395,25 @@ private extension PhoneRootView {
     let pc = ((midiPitch % 12) + 12) % 12
     
     // 和弦音: root, 3rd, 5th, 7th (含alt如 b5, #5)
-    let chordPCs = Set(quality.chordIntervals.map { ($0 + rpc) % 12 })
+    let chordPCs = Set(ChordQualityAuthority.chordIntervals(forChordName: chordName, quality: quality).map { ($0 + rpc) % 12 })
     if chordPCs.contains(pc) { return .chordTone }
     // D4: 染色跟随用户选择的色彩档位（full 时 b9/#9 等全量变化音也归为绿色色彩音，做到看到=听到）
     // [旧码封存 P1.5] let viewPalette = ColorPaletteMode(rawValue: colorModeRaw) ?? .conservative
     let viewPalette = effectiveDisplayPalette
-    let colorPCs = Set(quality.colorIntervals(for: chordName, palette: viewPalette).map { ($0 + rpc) % 12 })
+    let colorBase: [Int]
+    if viewPalette == .full {
+        // full：维持现状 = conservative ∪ 权威色 / Java 全量粗桶（R2 并集，只增不减）
+        colorBase = quality.colorIntervals(for: chordName, palette: .full)
+    } else {
+        // Conservative（对齐 Coloration.classify R2）：保守池 ∪ 权威词条色；权威色为空则回保守池。
+        // 修复 L34 遗漏：此前非 full 只取保守族池、未并权威色，裸小 m 键 b7=10 出骨干后被误标红外音。
+        let authorityColor = ChordQualityAuthority.entry(forChordName: chordName)?.color ?? []
+        let conservativeBase = quality.colorIntervals(for: chordName, palette: .conservative)
+        colorBase = authorityColor.isEmpty
+            ? conservativeBase
+            : Array(Set(conservativeBase).union(Set(authorityColor))).sorted()
+    }
+    let colorPCs = Set(colorBase.map { ($0 + rpc) % 12 })
     if colorPCs.contains(pc) { return .colorTone }
     // 非和弦/色彩音不做事后推断 — 趋近音由 Grammar 终端类型唯一决定
     return .foreignTone

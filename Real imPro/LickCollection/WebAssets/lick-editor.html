@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Lick Editor</title>
+  <link rel="stylesheet" href="lick-editor.css">
+  <script>
+    window.__lickVexReady = false;
+    window.onerror = function (msg) {
+      var host = document.getElementById("lick-staff");
+      if (host && String(msg).indexOf("Vex") >= 0) {
+        host.innerHTML = '<div class="lick-staff-error">VexFlow library failed to load.</div>';
+      }
+    };
+  </script>
+  <script src="vexflow-min.js" onload="window.__lickVexReady = true;"
+          onerror="document.getElementById('lick-staff').innerHTML='<div class=\'lick-staff-error\'>vexflow-min.js resource missing.</div>'"></script>
+</head>
+<body>
+  <div id="lick-staff"></div>
+  <script src="lick-editor-geometry.js"></script>
+  <script src="lick-editor.js"></script>
+</body>
+</html>

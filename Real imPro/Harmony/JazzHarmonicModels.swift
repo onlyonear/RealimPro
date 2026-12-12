@@ -69,6 +69,10 @@ struct ChordBlock: JazzBlock, Equatable {
     
     /// 完整8大类和弦族识别（供builtin chord-family调用）
     func getChordFamily() -> ChordFamily {
+        // P30-2 变化属七权威表优先：本批白名单规范后缀按 Java 对齐族（dominant）；未命中再 1a 族表。
+        if let qualityAuthority = ChordQualityAuthority.entry(forChordName: name) { return qualityAuthority.family }
+        // P30-1a 族查询权威表优先：白名单规范后缀按 Java 对齐族；未命中回退原关键词推断。
+        if let authority = ChordFamilyAuthority.family(forChordName: name) { return authority }
         let qualityStr = name.drop { $0.isLetter && $0.isUppercase || $0 == "#" || $0 == "b" }
         let q = String(qualityStr).lowercased()
         

@@ -868,7 +868,7 @@ final class TradingMIDIDebugProbe {
     private static func demoUserEvents(chord: String, barStart: Int)
     -> [(pitch: UInt8, on: Int, off: Int)] {
         let root = GrammarNoteConverter.getRootPC(chord)
-        let intervals = ChordQuality(chordName: chord).chordIntervals
+        let intervals = ChordQualityAuthority.chordIntervals(forChordName: chord)
         func midi(degree d: Int) -> UInt8 {
             let iv = intervals[min(d, intervals.count - 1)]
             return UInt8(60 + ((root + iv) % 12))

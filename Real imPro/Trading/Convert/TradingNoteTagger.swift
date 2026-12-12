@@ -95,7 +95,7 @@ enum TradingNoteTagger {
         let quality = ChordQuality(chordName: chordName)
         let root = GrammarNoteConverter.getRootPC(chordName)
         let pc = ((midi % 12) + 12) % 12
-        let chordPCs = Set(quality.chordIntervals.map { ($0 + root) % 12 })
+        let chordPCs = Set(ChordQualityAuthority.chordIntervals(forChordName: chordName, quality: quality).map { ($0 + root) % 12 })
         if chordPCs.contains(pc) { return .chordTone }
         let colorPCs = Set(quality.colorIntervals(for: chordName, palette: palette).map { ($0 + root) % 12 })
         if colorPCs.contains(pc) { return .colorTone }

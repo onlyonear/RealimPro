@@ -2,19 +2,19 @@ import Foundation
 
 // MARK: - 内置练习曲集（10 首经典和声走向）
 /// 固定不可隐藏，选歌自动匹配伴奏型
-/// 歌名用练习曲名称（不是真实曲名），作者统一标 Practice
+/// 歌名用练习曲名称（不是真实曲名）；不设作曲家署名，副标题只留类型 / 拍号 / 小节数
 struct BuiltinPracticeLibrary {
-    let name: String = "Practice"
+    let name: String = "Exercises"
     let songs: [JazzSong]
-    
+
     init() {
         self.songs = BuiltinPracticeLibrary.makeSongs()
     }
-    
+
     var playlist: JazzPlaylist {
         JazzPlaylist(name: name, songs: songs)
     }
-    
+
     // MARK: - 10 首练习曲
     private static func makeSongs() -> [JazzSong] {
         // 辅助函数：快速构建 4/4 拍、每小节一个和弦的歌
@@ -22,7 +22,7 @@ struct BuiltinPracticeLibrary {
             let measures = chords.map { [$0] }
             return JazzSong(
                 title: title,
-                composer: "Practice",
+                composer: "",
                 style: style,
                 tempo: tempo,
                 key: key,

@@ -1,0 +1,144 @@
+:root {
+  color-scheme: light dark;
+  --lick-accent: #007aff;
+  --lick-warn: #ff9500;
+  --lick-danger: #b00020;
+  --lick-playing: #FFB300;
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  min-height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+  background-color: transparent;
+}
+
+#lick-staff {
+  position: relative;
+  width: 100%;
+  min-height: 184px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  /* 默认保横向滑谱；纵向平移交给外层。ready/active 后由 .lick-dragging 切 none。 */
+  touch-action: pan-x;
+}
+
+/* 长按抓住/拖动激活后：禁掉全部浏览器默认触摸行为（含纵滚），会话结束移除。 */
+#lick-staff.lick-dragging {
+  touch-action: none;
+}
+
+#lick-staff svg {
+  display: block;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#lick-staff svg.lick-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+#lick-staff .lick-caret {
+  stroke-width: 1.5;
+  opacity: 0.8;
+}
+
+/* 整拍落点：蓝；拍内落点：琥珀（非警示红）。 */
+#lick-staff .lick-caret-onbeat { stroke: var(--lick-accent); }
+#lick-staff .lick-caret-offbeat { stroke: var(--lick-warn); }
+
+/* 录入态打字机式闪烁；仅 noteInput 态挂 blink 类。 */
+#lick-staff .lick-caret-blink {
+  animation: lick-caret-blink 1.1s ease-in-out infinite;
+}
+
+@keyframes lick-caret-blink {
+  0%, 100% { opacity: 0.85; }
+  50% { opacity: 0.15; }
+}
+
+/* Selected note highlight: CSS owns the fill/stroke to avoid inline-style pollution. */
+#lick-staff [data-event-id].selected path,
+#lick-staff [data-event-id].selected circle,
+#lick-staff [data-event-id].selected ellipse {
+  fill: var(--lick-accent) !important;
+  stroke: var(--lick-accent) !important;
+}
+
+#lick-staff [data-event-id].selected [fill="none"] {
+  fill: none !important;
+}
+
+#lick-staff [data-event-id].selected [stroke="none"] {
+  stroke: none !important;
+}
+
+/* Playing note highlight: 独立于选中色；同节点既选中又发声时选中优先（N5）。色值真机眼验。 */
+#lick-staff [data-event-id].playing path,
+#lick-staff [data-event-id].playing circle,
+#lick-staff [data-event-id].playing ellipse {
+  fill: var(--lick-playing) !important;
+  stroke: var(--lick-playing) !important;
+}
+
+#lick-staff [data-event-id].playing [fill="none"] {
+  fill: none !important;
+}
+
+#lick-staff [data-event-id].playing [stroke="none"] {
+  stroke: none !important;
+}
+
+#lick-staff [data-event-id].selected.playing path,
+#lick-staff [data-event-id].selected.playing circle,
+#lick-staff [data-event-id].selected.playing ellipse {
+  fill: var(--lick-accent) !important;
+  stroke: var(--lick-accent) !important;
+}
+
+#lick-staff [data-event-id] {
+  cursor: pointer;
+}
+
+/* 空小节兜底占位 rest：弱化不可点；无 data-event-id，不命中选中染色 / pointer 规则。 */
+#lick-staff .lick-rest-placeholder {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.lick-staff-error {
+  padding: 12px 16px;
+  color: var(--lick-danger);
+  font-size: 13px;
+}
+
+/* Drag follow shadow: independent layer, no pointer capture, cleared on release. */
+#lick-staff svg.lick-drag-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+#lick-staff .lick-drag-shadow {
+  fill: var(--lick-accent);
+  fill-opacity: 0.35;
+  stroke: var(--lick-accent);
+  stroke-opacity: 0.7;
+  stroke-width: 1;
+}
+
+#lick-staff .lick-drag-label {
+  fill: var(--lick-accent);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+}

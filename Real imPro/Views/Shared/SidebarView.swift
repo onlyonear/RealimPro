@@ -14,10 +14,16 @@ struct SidebarView: View {
     @Binding var selectedSong: JazzSong?
     var onImportFromFile: () -> Void
     var onImportFromLink: () -> Void
-    // 内置 Classic Jazz 分组相关（默认 nil = 没有内置库，行为与旧版完全一致）
+    /// iPad Lick Collection 第一版入口；nil 时（如 Phone）不显示“+”。
+    var onNewBlankLick: (() -> Void)? = nil
+    // 内置 Classic Melodies 分组相关（默认 nil = 没有内置库，行为与旧版完全一致）
     var builtinPlaylistName: String? = nil
     // 内置 For Soloist 分组名（默认 nil = 没有该库，行为与旧版完全一致）
     var forSoloistPlaylistName: String? = nil
+    // 内置 Jazz Standards 分组名（默认 nil = 没有该库；固定不可隐藏/不可删，单曲不进废纸篓）
+    var standardsPlaylistName: String? = nil
+    // 内置 Exercises 练习曲集分组名（默认 nil = 没有该库；副标题不展示作曲家署名）
+    var practicePlaylistName: String? = nil
     // For Soloist 歌曲 id → 大师友好名（区分同名版本；默认空，零影响）
     var forSoloistMaster: [UUID: String] = [:]
     var onDeleteBuiltinSong: ((JazzSong) -> Void)? = nil
@@ -33,6 +39,10 @@ struct SidebarView: View {
     var onRestoreTrashItem: ((TrashItem) -> Void)? = nil             // 恢复废纸篓单曲
     var onDeleteTrashItem: ((TrashItem) -> Void)? = nil              // 废纸篓单曲永久删
     var onEmptyTrash: (() -> Void)? = nil                            // 清空废纸篓
+    /// Lick 条目删除：直接删条目 + 源文档 + 内存键，不进废纸篓。
+    var onDeleteLickSong: ((JazzSong) -> Void)? = nil
+    /// 内置 Lick demo 文档 id 集合（默认空；这些条目不挂删除按钮，区别于用户自存 Lick）。
+    var builtinLickDemoIDs: Set<UUID> = []
 
     // 待确认的删除动作（统一一个弹窗承载多种删除）
     private enum PendingDeletion {
@@ -40,6 +50,7 @@ struct SidebarView: View {
         case builtinSong(JazzSong)             // 内置单曲：持久化隐藏（不进废纸篓）
         case builtinGroup(String)              // 内置整组：持久化隐藏（可恢复）
         case importedGroup(String)             // 导入整组：直接彻底删除（不进废纸篓）
+        case lickSong(JazzSong)                // Lick Collection 单曲：直接删，不进废纸篓
         case mySongsClear                      // 清空 My Songs（保留 Demo，其余进废纸篓）
         case trashSong(TrashItem)              // 废纸篓单曲：永久删除
         case emptyTrash                        // 清空废纸篓：永久删除
@@ -72,13 +83,38 @@ struct SidebarView: View {
         playlists.filter { !filteredSongs(in: $0).isEmpty }
     }
 
+    /// 内置组名集合（Classic Melodies + Jazz Standards）；For Soloist 维持现状不纳入
+    private func builtinName(_ name: String?) -> Bool {
+        name == builtinPlaylistName || name == standardsPlaylistName
+    }
+
     private func isBuiltin(_ playlist: JazzPlaylist) -> Bool {
-        playlist.name == builtinPlaylistName
+        builtinName(playlist.name)
+    }
+
+    /// 是否为 Jazz Standards 固定组（不可隐藏/不可删）
+    private func isStandards(_ playlist: JazzPlaylist) -> Bool {
+        playlist.name == standardsPlaylistName
+    }
+
+    /// 是否为 Exercises 内置练习曲集（副标题不展示作曲家署名）
+    private func isPractice(_ playlist: JazzPlaylist) -> Bool {
+        playlist.name == practicePlaylistName
     }
 
     /// My Songs 固定为 playlists[0]
     private func isMySongs(_ playlist: JazzPlaylist) -> Bool {
         playlists.firstIndex(where: { $0.id == playlist.id }) == 0
+    }
+
+    /// 当前行是否属于 Lick Collection（按 source 逻辑标识判定，不依赖本地化组名）。
+    private func isLickSong(_ song: JazzSong) -> Bool {
+        song.source == LickScoreToPlaylistMapper.lickSource
+    }
+
+    /// 当前行是否为内置 Lick demo（不可删）：属于 Lick 且文档 id 在内置集合内。
+    private func isBuiltinDemoLick(_ song: JazzSong) -> Bool {
+        isLickSong(song) && song.lickDocumentID.map { builtinLickDemoIDs.contains($0) } ?? false
     }
 
     /// Demo 固定为 My Songs 的第一首，写死不可删
@@ -111,6 +147,8 @@ struct SidebarView: View {
             onHideBuiltinPlaylist?(name)
         case .importedGroup(let name):
             onDeleteImportedGroup?(name)
+        case .lickSong(let song):
+            onDeleteLickSong?(song)
         case .mySongsClear:
             onClearMySongs?()
         case .trashSong(let item):
@@ -131,6 +169,8 @@ struct SidebarView: View {
             return String(format: NSLocalizedString("确定要隐藏整个「%@」列表吗？可在下方菜单恢复。", comment: ""), name)
         case .importedGroup(let name):
             return String(format: NSLocalizedString("确定删除整个「%@」歌单及其全部歌曲吗？此操作不可恢复。", comment: ""), name)
+        case .lickSong(let s):
+            return String(format: NSLocalizedString("确定删除「%@」吗？此操作将同时移除其编辑器文档，不可恢复。", comment: ""), s.title)
         case .mySongsClear:
             return NSLocalizedString("确定清空 My Songs 中除 Demo 外的全部歌曲吗？这些歌曲会移入废纸篓，可随时恢复。", comment: "")
         case .trashSong(let item):
@@ -189,7 +229,7 @@ struct SidebarView: View {
                         // 内置分组：左滑整组隐藏（可恢复）；
                         // My Songs：左滑清空除 Demo 外的全部歌曲（组与 Demo 保留，歌曲进废纸篓）；
                         // 用户导入分组：左滑整组彻底删除（不可恢复）。
-                        if isBuiltin(playlist) {
+                        if isBuiltin(playlist) && !isStandards(playlist) {
                             Button(role: .destructive) {
                                 pendingDeletion = .builtinGroup(playlist.name)
                                 showDeleteConfirm = true
@@ -225,15 +265,26 @@ struct SidebarView: View {
                                                  song.measures.count,
                                                  NSLocalizedString("小节", comment: ""))
                                         : nil,
-                                    masterTag: isForSoloist ? forSoloistMaster[song.id] : nil)
+                                    masterTag: isForSoloist ? forSoloistMaster[song.id] : nil,
+                                    isLick: isLickSong(song),
+                                    hideComposer: isStandards(playlist) || isPractice(playlist))
                                 .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 0))
                                 .contentShape(Rectangle())
                                 .onTapGesture {
                                     selectedSong = song
                                 }
                                 .swipeActions(edge: .trailing) {
-                                    // 内置单曲：隐藏（不进废纸篓）；My Songs 的 Demo：无删除按钮（写死不可删）；其余用户单曲：移入废纸篓
-                                    if isBuiltin(playlist) {
+                                    // Lick 单曲：直接删（不进废纸篓）；Standards 固定不可删；内置单曲：隐藏；Demo 无删除；其余用户单曲：移入废纸篓
+                                    if isLickSong(song) && !isBuiltinDemoLick(song) {
+                                        Button(role: .destructive) {
+                                            pendingDeletion = .lickSong(song)
+                                            showDeleteConfirm = true
+                                        } label: {
+                                            Label(NSLocalizedString("删除", comment: ""), systemImage: "trash")
+                                        }
+                                    } else if isStandards(playlist) {
+                                        // Jazz Standards 固定组：单曲不可删，不挂操作按钮，也不进废纸篓
+                                    } else if isBuiltin(playlist) {
                                         Button(role: .destructive) {
                                             pendingDeletion = .builtinSong(song)
                                             showDeleteConfirm = true
@@ -350,7 +401,7 @@ struct SidebarView: View {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             onRestoreBuiltinPlaylist?()
                         } label: {
-                            Label(NSLocalizedString("恢复经典爵士", comment: ""), systemImage: "arrow.uturn.backward")
+                            Label(NSLocalizedString("恢复经典旋律", comment: ""), systemImage: "arrow.uturn.backward")
                         }
                     }
                 } label: {
@@ -359,7 +410,22 @@ struct SidebarView: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
+
                 Spacer()
+
+                if let onNewBlankLick {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        onNewBlankLick()
+                    } label: {
+                        Text("Add Lick")
+                            .font(.caption)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Add Lick")
+                }
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 10)

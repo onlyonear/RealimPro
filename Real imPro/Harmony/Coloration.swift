@@ -28,7 +28,7 @@ enum Coloration: Int {
         let relativePC = (pc - rootPC + 12) % 12
 
         // 1. 和弦音判定 (1-3-5-7)
-        let chordIntervals = chordToneIntervals(for: chordFamily ?? familyFromName(chordName))
+        let chordIntervals = chordToneSet(chordName: chordName, family: chordFamily ?? familyFromName(chordName))
         if chordIntervals.contains(relativePC) {
             return .chordTone
         }
@@ -46,8 +46,16 @@ enum Coloration: Int {
             }
         }
 
-        // 3. 色彩延伸音判定 (9-11-13 + alter)
-        let colorIntervals = ChordExtensionTonePool.tonesFor(chordFamily ?? familyFromName(chordName))
+        // 3. 色彩延伸音判定 (9-11-13 + alter) —— B2：保守白名单 ∪ 权威词条色（与出口 A full 同一 R2 集合）
+        let quality = ChordQuality(chordName: chordName)
+        let authorityColor = ChordQualityAuthority.entry(forChordName: chordName)?.color ?? []
+        let colorIntervals: [Int]
+        if authorityColor.isEmpty {
+            colorIntervals = ChordExtensionTonePool.tonesFor(chordFamily ?? familyFromName(chordName))
+        } else {
+            let cons = quality.colorIntervals(for: chordName, palette: .conservative)
+            colorIntervals = Array(Set(cons).union(Set(authorityColor))).sorted()
+        }
         if colorIntervals.contains(relativePC) {
             return .colorTone
         }
@@ -95,8 +103,41 @@ enum Coloration: Int {
         }
     }
 
+    // MARK: - P30-1c-core 标注和弦音集快照
+    /// 静态常量快照，不读 live chordIntervals；仅在着色开关开、权威族命中、且
+    /// 细类型 + 权威族落在白名单时覆盖现有族表。未命中回退 chordToneIntervals(for:)。
+    /// 残留变化音（b9/9/#5/b13/13、sus24 四度 5、C4/Cquartal 3↔7）挂 P30-2。
+    private static func chordToneSet(chordName: String, family: ChordFamily) -> Set<Int> {
+        let quality = ChordQuality(chordName: chordName)
+        // P30-2 变化属七权威表优先：命中白名单返回 Java 金标准 spell 集。
+        if let authorityEntry = ChordQualityAuthority.entry(forChordName: chordName) {
+            return Set(authorityEntry.spell)
+        }
+        if let authority = ChordFamilyAuthority.colorFamily(forChordName: chordName),
+           let snap = P301cSnapshot.set(quality: quality, authority: authority) {
+            return snap
+        }
+        return chordToneIntervals(for: family)
+    }
+
+    private enum P301cSnapshot {
+        static let sevenSus4: Set<Int> = [0, 5, 7, 10]
+        static let sus2: Set<Int> = [0, 2, 7]
+        static let augmentedMajor: Set<Int> = [0, 4, 8]
+
+        static func set(quality: ChordQuality, authority: ChordFamily) -> Set<Int>? {
+            switch (quality, authority) {
+            case (.sevenSus4, .sus): return sevenSus4
+            case (.sus2, .major): return sus2
+            case (.augmentedTriad, .major): return augmentedMajor
+            default: return nil
+            }
+        }
+    }
+
     private static func familyFromName(_ name: String) -> ChordFamily {
-        ChordQuality(chordName: name).chordFamily
+        // P30-2 族归位：权威族优先；未命中由 authority.family 内部回退 F1 colorFamily → 现状族。
+        ChordQualityAuthority.family(forChordName: name)
     }
     
     // MARK: - 变音后缀解析

@@ -17,7 +17,7 @@ enum TradingChordToneSet {
         let rootPC = GrammarNoteConverter.getRootPC(chordName)
         let quality = ChordQuality(chordName: chordName)
 
-        let spellIntervals = quality.chordIntervals
+        let spellIntervals = ChordQualityAuthority.chordIntervals(forChordName: chordName, quality: quality)
         // [M2-9] color 用纯 My.voc（javaFull），对齐 Java getColor；major7 不含自然11（属七/minor7 不变）
         let colorIntervals = quality.javaFullColorIntervals(for: chordName)
 

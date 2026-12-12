@@ -1437,9 +1437,9 @@ class GrammarNoteConverter {
         )
 
         // 预计算音级集合，供 checkNote 做 O(1) 查找
-        let chordPCSet = Set(quality.chordIntervals.map { (rootPC + $0) % 12 })
+        let chordPCSet = Set(ChordQualityAuthority.chordIntervals(forChordName: cleanName, quality: quality).map { (rootPC + $0) % 12 })
         let colorPCSet = Set(quality.colorIntervals(for: cleanName).map { (rootPC + $0) % 12 })
-        let scalePCSet = Set(quality.scaleIntervals.map { (rootPC + $0) % 12 })
+        let scalePCSet = Set(ChordQualityAuthority.scaleIntervals(forChordName: cleanName, quality: quality).map { (rootPC + $0) % 12 })
 
         let cache = ChordResolveCache(
             chordName: cleanName,
@@ -1489,10 +1489,10 @@ class GrammarNoteConverter {
             return result.sorted()
         }
 
-        var chordTones = pitches(for: resolve.quality.chordIntervals)
+        var chordTones = pitches(for: ChordQualityAuthority.chordIntervals(forChordName: cleanName, quality: resolve.quality))
         if chordTones.isEmpty { chordTones = [60] }  // 对齐原 getChordTones 兜底
         let colorTones = pitches(for: resolve.quality.colorIntervals(for: cleanName))
-        let scaleTones = pitches(for: resolve.quality.scaleIntervals)
+        let scaleTones = pitches(for: ChordQualityAuthority.scaleIntervals(forChordName: cleanName, quality: resolve.quality))
 
         let cache = ChordToneCache(
             chordName: cleanName,
@@ -1522,7 +1522,7 @@ class GrammarNoteConverter {
         let cleanName = chordName.trimmingCharacters(in: .whitespacesAndNewlines)
         let rootPC = getRootPC(cleanName)
         let quality = ChordQuality(chordName: cleanName)
-        let intervals = quality.chordIntervals
+        let intervals = ChordQualityAuthority.chordIntervals(forChordName: cleanName, quality: quality)
         
         var result: [(Int, ChordDegree)] = []
         for interval in intervals {
@@ -2374,8 +2374,10 @@ enum ChordQuality {
         let pal = palette ?? ChordQuality.activePalette
         let conservative = conservativeColorIntervals(for: chordName)
         guard pal == .full else { return conservative }
-        // full = Java My.voc 全量 ∪ 历史白名单（并集只增不减；major 自然11=5 等有意决策由白名单侧保留）
-        return Array(Set(conservative + javaFullColorIntervals(for: chordName))).sorted()
+        // full = 历史白名单 ∪ 权威词条色（R2）；未命中/豁免回退现状 Java 全量粗桶。并集只增不减。
+        let authority = ChordQualityAuthority.entry(forChordName: chordName)?.color ?? []
+        let base = authority.isEmpty ? javaFullColorIntervals(for: chordName) : authority
+        return Array(Set(conservative + base)).sorted()
     }
 
     /// D4: Java My.voc 各质量代表词条的全量 color（半音距根音，金标准来自 headless 对拍 java_t1.txt）
@@ -2454,7 +2456,13 @@ enum ChordQuality {
         case .minorSix:       return [2, 5, 11]             // Cm6 color: d f b (9,11,7)
         case .diminishedTriad:return [2, 5, 9, 10, 11]      // Co color: d f a bb b
         case .augmentedTriad: return [2, 11]                // CM#5 color: d b (9,7)
-        default:             return ChordExtensionTonePool.tonesFor(self.chordFamily)
+        default:
+            // P30-2 族归位：权威族优先（本批白名单变化属七）；未命中再 F1 族表，最后现状族。
+            let authorityFamily = ChordQualityAuthority.family(forChordName: chordName)
+            if let f1 = ChordFamilyAuthority.colorFamily(forChordName: chordName) {
+                return ChordExtensionTonePool.tonesFor(f1)
+            }
+            return ChordExtensionTonePool.tonesFor(authorityFamily)
         }
     }
     
@@ -2528,6 +2536,147 @@ enum ChordQuality {
         }
     }
 }
+
+// MARK: - P30-2 第一批 · 变化属七权威表（TD-L27 init，含旗舰 C7#11 = D7#11 移调等价）
+/// 出口层权威覆盖：命中白名单规范键返回 Java 金标准 spell/scale/family；未命中或开关关回退现状固定集。
+/// 三重守卫：① qualityAuthorityEnabled 开；② 权威表命中；③ 表内键即本批白名单。
+/// 不复制 Java 多调式候选列表、不改度数映射、不扩 scale 池；init 特征网络逐字不动（方案 A 解析层覆盖）。
+enum ChordQualityAuthority {
+    /// 第三把内部开关（取音/合法集轴，独立于 family/color 两开关）。本批翻 true 耳验后默认开；不进设置界面。
+    static var qualityAuthorityEnabled: Bool = true
+
+    struct Entry {
+        let spell: [Int]
+        let scale: [Int]
+        let family: ChordFamily
+        let color: [Int]   // L33：词条权威色彩音；空数组 = 未登记，出口回退现状粗桶/族级池
+        let priority: [Int]?   // L35：骨干取音权重子集；nil 回退 spell（对齐 Java getPriority null→getSpell）
+
+        init(spell: [Int],
+             scale: [Int],
+             family: ChordFamily,
+             color: [Int],
+             priority: [Int]? = nil) {
+            self.spell = spell
+            self.scale = scale
+            self.family = family
+            self.color = color
+            self.priority = priority
+        }
+    }
+
+    /// 规范后缀键 → Entry（60 键：P30-2 25 键 / 51 符号 + TD-L30 第二批 13 键 / 20 符号 + TD-L31 14 键 / 31 符号 + TD-L32 8 键 / 11 符号）。
+    private static let canonTable: [String: Entry] = [
+        "13#11": Entry(spell: [0, 2, 4, 6, 7, 9, 10], scale: [0, 2, 4, 6, 7, 9, 10], family: .dominant, color: []),
+        "13#9#11": Entry(spell: [0, 3, 4, 6, 7, 9, 10], scale: [0, 1, 3, 4, 6, 7, 9, 10], family: .dominant, color: []),
+        "13b5": Entry(spell: [0, 2, 4, 6, 9, 10], scale: [0, 2, 4, 6, 7, 9, 10], family: .dominant, color: []),
+        "13b9#11": Entry(spell: [0, 1, 4, 6, 7, 9, 10], scale: [0, 1, 3, 4, 6, 7, 9, 10], family: .dominant, color: []),
+        "7#11": Entry(spell: [0, 4, 6, 7, 10], scale: [0, 2, 4, 6, 7, 9, 10], family: .dominant, color: [1, 2, 3, 8, 9]),
+        "7#11b13": Entry(spell: [0, 4, 6, 7, 8, 10], scale: [0, 1, 3, 4, 6, 8, 10], family: .dominant, color: []),
+        "7#5": Entry(spell: [0, 4, 8, 10], scale: [0, 2, 4, 6, 8, 10], family: .dominant, color: []),
+        "7#5#9": Entry(spell: [0, 3, 4, 8, 10], scale: [0, 1, 3, 4, 6, 8, 10], family: .dominant, color: [1, 6, 7]),
+        "7#5b9": Entry(spell: [0, 1, 4, 8, 10], scale: [0, 1, 3, 4, 6, 8, 10], family: .dominant, color: []),
+        "7#5b9#11": Entry(spell: [0, 1, 4, 6, 8, 10], scale: [0, 1, 3, 4, 6, 8, 10], family: .dominant, color: []),
+        "7#9#11": Entry(spell: [0, 3, 4, 6, 7, 10], scale: [0, 1, 3, 4, 6, 7, 9, 10], family: .dominant, color: [1, 8, 9], priority: [0, 3, 4, 6, 10]),
+        "7#9#11b13": Entry(spell: [0, 3, 4, 6, 7, 8, 10], scale: [0, 1, 3, 4, 6, 7, 9, 10], family: .dominant, color: [], priority: [0, 3, 4, 6, 8, 10]),
+        "7#9b13": Entry(spell: [0, 3, 4, 7, 8, 10], scale: [0, 1, 3, 4, 6, 7, 9, 10], family: .dominant, color: [], priority: [0, 3, 4, 8, 10]),
+        "7b13": Entry(spell: [0, 4, 8, 10], scale: [0, 1, 3, 4, 6, 8, 10], family: .dominant, color: []),
+        "7b5": Entry(spell: [0, 4, 6, 10], scale: [0, 2, 4, 6, 7, 9, 10], family: .dominant, color: [2, 9]),
+        "7b6": Entry(spell: [0, 4, 7, 8, 10], scale: [0, 2, 4, 5, 7, 8, 10], family: .dominant, color: []),
+        "7b9#11": Entry(spell: [0, 1, 4, 6, 7, 10], scale: [0, 1, 3, 4, 6, 7, 9, 10], family: .dominant, color: [8, 9]),
+        "7b9b13": Entry(spell: [0, 1, 4, 7, 8, 10], scale: [0, 1, 2, 4, 5, 7, 8, 10], family: .dominant, color: [], priority: [0, 1, 4, 8, 10]),
+        "7b9b13#11": Entry(spell: [0, 1, 4, 6, 7, 8, 10], scale: [0, 1, 2, 4, 5, 7, 8, 10], family: .dominant, color: []),
+        "9#11": Entry(spell: [0, 2, 4, 6, 7, 10], scale: [0, 2, 4, 6, 7, 9, 10], family: .dominant, color: [9]),
+        "9#11b13": Entry(spell: [0, 2, 4, 6, 7, 8, 10], scale: [0, 2, 3, 5, 6, 8, 9, 11], family: .dominant, color: [], priority: [2, 4, 6, 8, 10]),
+        "9#5": Entry(spell: [0, 2, 4, 8, 10], scale: [0, 2, 4, 6, 8, 10], family: .dominant, color: []),
+        "9#5#11": Entry(spell: [0, 2, 4, 6, 8, 10], scale: [0, 2, 4, 6, 8, 10], family: .dominant, color: []),
+        "9b13": Entry(spell: [0, 2, 4, 8, 10], scale: [0, 1, 3, 4, 6, 8, 10], family: .dominant, color: [5, 6]),
+        "9b5": Entry(spell: [0, 2, 4, 6, 10], scale: [0, 2, 4, 6, 7, 9, 10], family: .dominant, color: [9]),
+        // TD-L30 第二批 · A 层骨架取音（13 键 / 20 符号，值来自 p30_analysis/authority_spell_table_l30.json）
+        "+add#9": Entry(spell: [0, 3, 4, 8], scale: [0, 3, 4, 7, 8, 11], family: .augmented, color: []),
+        "7#5sus4": Entry(spell: [0, 5, 8, 10], scale: [1, 3, 6, 8, 11], family: .sus, color: []),
+        "M7#5": Entry(spell: [0, 4, 8, 11], scale: [0, 2, 4, 6, 8, 9, 11], family: .augmented, color: []),
+        "M7#5sus4": Entry(spell: [0, 5, 8, 11], scale: [0, 2, 3, 5, 6, 8, 9, 11], family: .augmented, color: [2, 4]),
+        "M9#5": Entry(spell: [0, 2, 4, 8, 11], scale: [0, 2, 4, 6, 8, 9, 11], family: .augmented, color: []),
+        "M9#5sus4": Entry(spell: [0, 2, 5, 8, 11], scale: [0, 2, 3, 5, 6, 8, 9, 11], family: .augmented, color: []),
+        "m#5": Entry(spell: [0, 3, 8], scale: [0, 2, 3, 5, 7, 8, 10], family: .minor, color: [2, 5, 11]),
+        "m11#5": Entry(spell: [0, 2, 3, 5, 8, 10], scale: [0, 2, 3, 5, 7, 8, 10], family: .minor, color: [11]),
+        "m7#5": Entry(spell: [0, 3, 8, 10], scale: [0, 2, 3, 5, 7, 8, 10], family: .minor, color: [2, 5]),
+        "m9#5": Entry(spell: [0, 2, 3, 8, 10], scale: [0, 2, 3, 5, 7, 8, 10], family: .minor, color: [5, 11]),
+        "madd4": Entry(spell: [0, 3, 5, 7], scale: [0, 2, 3, 5, 7, 9, 10], family: .minor, color: [2, 10, 11]),
+        "mb6b9": Entry(spell: [0, 1, 3, 8], scale: [0, 1, 3, 5, 7, 8, 10], family: .minor, color: [5, 11]),
+        "oM7": Entry(spell: [0, 3, 6, 11], scale: [0, 2, 3, 5, 6, 8, 9, 11], family: .diminished, color: []),
+        // TD-L31 大七/六系变化音解析簇（14 键 / 31 符号，值来自 p30_analysis/authority_spell_table_l31.json）
+        "M6#11": Entry(spell: [0, 4, 6, 7, 9], scale: [0, 2, 4, 6, 7, 9, 11], family: .major, color: []),
+        "M69#11": Entry(spell: [0, 2, 4, 6, 7, 9], scale: [0, 2, 4, 6, 7, 9, 11], family: .major, color: []),
+        "M7#11": Entry(spell: [0, 4, 6, 7, 11], scale: [0, 2, 4, 6, 7, 9, 11], family: .major, color: []),
+        "M9#11": Entry(spell: [0, 2, 4, 6, 7, 11], scale: [0, 2, 4, 6, 7, 9, 11], family: .major, color: []),
+        "M13#11": Entry(spell: [0, 2, 4, 6, 7, 9, 11], scale: [0, 2, 4, 6, 7, 9, 11], family: .major, color: []),
+        "69#11": Entry(spell: [0, 2, 4, 6, 7, 9], scale: [0, 2, 4, 6, 7, 9, 11], family: .major, color: []),
+        "Mb5": Entry(spell: [0, 4, 6], scale: [0, 2, 4, 6, 7, 9, 11], family: .major, color: []),
+        "M7b5": Entry(spell: [0, 4, 6, 11], scale: [0, 2, 4, 6, 7, 9, 11], family: .major, color: []),
+        "M9b5": Entry(spell: [0, 2, 4, 6, 11], scale: [0, 2, 4, 6, 7, 9, 11], family: .major, color: []),
+        "M7#9#11": Entry(spell: [0, 3, 4, 6, 7, 11], scale: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], family: .major, color: []),
+        "M7b6": Entry(spell: [0, 4, 8, 11], scale: [0, 2, 4, 5, 7, 8, 11], family: .major, color: []),
+        "mM7b6": Entry(spell: [0, 3, 7, 8, 11], scale: [0, 2, 3, 5, 7, 8, 11], family: .minor, color: []),
+        "mM9b6": Entry(spell: [0, 2, 3, 7, 8, 11], scale: [0, 2, 3, 5, 7, 8, 11], family: .minor, color: []),
+        "mb6M7": Entry(spell: [0, 3, 8, 11], scale: [0, 2, 3, 5, 7, 8, 11], family: .minor, color: []),
+        // TD-L32 属七变化延伸+no5 骨架簇（8 键 / 11 符号，值来自 p30_analysis/authority_spell_table_l32.json）
+        "7no5": Entry(spell: [0, 4, 10], scale: [0, 2, 4, 5, 7, 9, 10], family: .dominant, color: []),
+        "9no5": Entry(spell: [0, 2, 4, 10], scale: [0, 2, 4, 6, 7, 9, 10], family: .dominant, color: [1, 7, 9]),
+        "13no5": Entry(spell: [0, 2, 4, 9, 10], scale: [0, 2, 4, 6, 7, 9, 10], family: .dominant, color: []),
+        "7#9": Entry(spell: [0, 3, 4, 7, 10], scale: [0, 1, 3, 4, 6, 7, 9, 10], family: .dominant, color: [], priority: [0, 3, 4, 10]),
+        "13#9": Entry(spell: [0, 3, 4, 7, 9, 10], scale: [0, 1, 3, 4, 6, 7, 9, 10], family: .dominant, color: [], priority: [3, 4, 7, 9, 10]),
+        "7b9#9": Entry(spell: [0, 1, 3, 4, 7, 10], scale: [0, 1, 2, 4, 5, 7, 8, 10], family: .dominant, color: [], priority: [0, 1, 3, 4, 10]),
+        "11b9": Entry(spell: [0, 1, 5, 7, 10], scale: [0, 1, 3, 5, 7, 8, 10], family: .dominant, color: []),
+        "7sus4b9b13": Entry(spell: [0, 1, 5, 7, 8, 10], scale: [0, 1, 3, 5, 7, 8, 10], family: .sus, color: []),
+        // TD-L34 裸小和弦对齐 Java（3 键 / 4 符号，值来自 p30_analysis/authority_spell_table_l34.json）
+        "m":   Entry(spell: [0, 3, 7], scale: [0, 2, 3, 5, 7, 9, 10], family: .minor, color: [2, 5, 6, 8, 9, 10, 11]),
+        "m10": Entry(spell: [0, 3, 7], scale: [0, 2, 3, 5, 7, 9, 10], family: .minor, color: []),
+        "m8":  Entry(spell: [0, 3, 7], scale: [0, 2, 3, 5, 7, 9, 10], family: .minor, color: [])
+    ]
+
+    /// 查表（守开关 + canonicalize 归一 + stripRoot）；未命中/开关关返回 nil。
+    static func entry(forChordName name: String) -> Entry? {
+        guard qualityAuthorityEnabled else { return nil }
+        let canon = ChordQuality.canonicalize(name)
+        return canonTable[stripRoot(canon)]
+    }
+
+    static func chordIntervals(forChordName name: String, quality: ChordQuality? = nil) -> [Int] {
+        entry(forChordName: name)?.spell ?? (quality ?? ChordQuality(chordName: name)).chordIntervals
+    }
+
+    static func scaleIntervals(forChordName name: String, quality: ChordQuality? = nil) -> [Int] {
+        entry(forChordName: name)?.scale ?? (quality ?? ChordQuality(chordName: name)).scaleIntervals
+    }
+
+    /// L35：骨干取音权重子集（priority）；未登记条目回退 spell。仅供 Soloist 概率骨干档读取，
+    /// 合法集判定 / 谱面着色 / 候选池 / 拼写仍走 chordIntervals(spell)，不读本入口。
+    static func priorityIntervals(forChordName name: String, quality: ChordQuality? = nil) -> [Int] {
+        if let e = entry(forChordName: name) { return e.priority ?? e.spell }
+        return (quality ?? ChordQuality(chordName: name)).chordIntervals
+    }
+
+    static func family(forChordName name: String, quality: ChordQuality? = nil) -> ChordFamily {
+        if let e = entry(forChordName: name) { return e.family }
+        let quality = quality ?? ChordQuality(chordName: name)
+        return ChordFamilyAuthority.colorFamily(forChordName: name) ?? quality.chordFamily
+    }
+
+    /// 去根音前缀（含升降号），保留规范后缀。
+    private static func stripRoot(_ name: String) -> String {
+        var i = name.startIndex
+        if i < name.endIndex, name[i].isLetter && name[i].isUppercase {
+            i = name.index(after: i)
+            if i < name.endIndex, name[i] == "#" || name[i] == "b" {
+                i = name.index(after: i)
+            }
+        }
+        return String(name[i...])
+    }
+}
+
 extension GrammarNoteConverter: ChordPitchLookupProtocol {
     static func isRootPitch(_ midi: Int, chordName: String) -> Bool {
         let pc = midi % 12

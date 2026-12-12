@@ -1,0 +1,1455 @@
+[
+  {
+    "id": "5ee3995b-8a31-4642-9f31-9f6d5c6cf720",
+    "formatVersion": 1,
+    "score": {
+      "keyName": "Bb",
+      "formatVersion": 1,
+      "measures": [
+        {
+          "startTick": 0,
+          "chords": [
+            {
+              "symbol": "Cm7",
+              "rootAlter": 0,
+              "startTick": 0,
+              "rootStep": "C",
+              "musicXMLKind": "minor-seventh",
+              "id": "B26ED3A5-CAB1-4A91-A68D-A15ECF21269C"
+            }
+          ],
+          "id": "379A899C-5A5B-42F1-B073-4994B8D255C0",
+          "events": [
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 0,
+              "pitch": {
+                "step": "E",
+                "alter": -1,
+                "octave": 6,
+                "midi": 87
+              },
+              "kind": "note",
+              "id": "ACB9190C-744F-4EC8-A20C-833E49F2D8A9"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 30,
+              "pitch": {
+                "step": "F",
+                "alter": 0,
+                "octave": 5,
+                "midi": 77
+              },
+              "kind": "note",
+              "id": "2B73EE2C-A3CF-4BD0-9FFE-99FD06B3B338"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 60,
+              "pitch": {
+                "step": "B",
+                "alter": -1,
+                "octave": 5,
+                "midi": 82
+              },
+              "kind": "note",
+              "id": "A29BD470-D633-41D4-9195-91B60DECB78B"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 90,
+              "pitch": {
+                "step": "E",
+                "alter": -1,
+                "octave": 6,
+                "midi": 87
+              },
+              "kind": "note",
+              "id": "E3806A8E-8868-4EF4-A948-0D7AE18D0B5E"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 120,
+              "pitch": {
+                "step": "D",
+                "alter": 0,
+                "octave": 6,
+                "midi": 86
+              },
+              "kind": "note",
+              "id": "443AEF1F-D076-4147-8F25-E4507C0790DB"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 150,
+              "pitch": {
+                "step": "E",
+                "alter": -1,
+                "octave": 5,
+                "midi": 75
+              },
+              "kind": "note",
+              "id": "16CC3874-FDF4-46EE-A076-45A7D356E452"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 180,
+              "pitch": {
+                "step": "A",
+                "alter": 0,
+                "octave": 5,
+                "midi": 81
+              },
+              "kind": "note",
+              "id": "DEF23C0B-3543-4271-9058-94847458A9C6"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 210,
+              "pitch": {
+                "step": "D",
+                "alter": 0,
+                "octave": 6,
+                "midi": 86
+              },
+              "kind": "note",
+              "id": "0B83989E-0843-4141-A100-AE029E494655"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 240,
+              "pitch": {
+                "step": "C",
+                "alter": 0,
+                "octave": 6,
+                "midi": 84
+              },
+              "kind": "note",
+              "id": "0BFE7CF2-F9EE-4830-93AE-24E0DA9B46AA"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 270,
+              "pitch": {
+                "step": "D",
+                "alter": 0,
+                "octave": 5,
+                "midi": 74
+              },
+              "kind": "note",
+              "id": "98769DA5-2B5B-46CF-8124-FA1996AF8708"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 300,
+              "pitch": {
+                "step": "G",
+                "alter": 0,
+                "octave": 5,
+                "midi": 79
+              },
+              "kind": "note",
+              "id": "C2A61513-F6EE-4BB1-8E26-4CF2C24F5775"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 330,
+              "pitch": {
+                "step": "C",
+                "alter": 0,
+                "octave": 6,
+                "midi": 84
+              },
+              "kind": "note",
+              "id": "411C6883-A809-4CA9-90D3-537A6B7016F0"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 360,
+              "pitch": {
+                "step": "B",
+                "alter": -1,
+                "octave": 5,
+                "midi": 82
+              },
+              "kind": "note",
+              "id": "0C0FE7C3-78CF-4335-B1A7-E2AEB371869D"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 390,
+              "pitch": {
+                "step": "C",
+                "alter": 0,
+                "octave": 5,
+                "midi": 72
+              },
+              "kind": "note",
+              "id": "D2DCAF2F-DC75-4C2E-8FD1-C240BD0E3264"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 420,
+              "pitch": {
+                "step": "F",
+                "alter": 0,
+                "octave": 5,
+                "midi": 77
+              },
+              "kind": "note",
+              "id": "2B73E27D-331E-4F80-8B2E-E03E569B5928"
+            },
+            {
+              "duration": {
+                "base": "sixteenth",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "startTick": 450,
+              "pitch": {
+                "step": "B",
+                "alter": -1,
+                "octave": 5,
+                "midi": 82
+              },
+              "kind": "note",
+              "id": "86FF0E37-E7BD-428B-B8B7-405916153F95"
+            }
+          ]
+        },
+        {
+          "chords": [
+            {
+              "musicXMLKind": "dominant",
+              "id": "ADB3ADD1-C189-489F-A9B0-E58067835FEB",
+              "startTick": 480,
+              "rootStep": "F",
+              "rootAlter": 0,
+              "symbol": "F7"
+            }
+          ],
+          "events": [
+            {
+              "pitch": {
+                "midi": 81,
+                "alter": 0,
+                "step": "A",
+                "octave": 5
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "FDB5E606-05CF-4A35-B3C1-39964CB8427E",
+              "startTick": 480,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 70,
+                "alter": -1,
+                "step": "B",
+                "octave": 4
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "0705A80C-F88C-45A4-929A-640957BA73DC",
+              "startTick": 510,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 75,
+                "alter": -1,
+                "step": "E",
+                "octave": 5
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "80A559AB-5AF0-4474-B3A1-A80CF4AD1949",
+              "startTick": 540,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 81,
+                "alter": 0,
+                "step": "A",
+                "octave": 5
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "BDD31012-1DA5-48A3-B2DA-1621DE689584",
+              "startTick": 570,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 79,
+                "alter": 0,
+                "step": "G",
+                "octave": 5
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "7EE7B180-6844-4F72-8CED-3A226390FC20",
+              "startTick": 600,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 69,
+                "alter": 0,
+                "step": "A",
+                "octave": 4
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "D8A759E7-08F5-4750-8B6D-1CC26782E52B",
+              "startTick": 630,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 74,
+                "alter": 0,
+                "step": "D",
+                "octave": 5
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "998B6989-1D5E-47C2-9C05-C8C637A79D66",
+              "startTick": 660,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 79,
+                "alter": 0,
+                "step": "G",
+                "octave": 5
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "74BDC3F5-A946-4DCF-87B0-4F5E2B034448",
+              "startTick": 690,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 77,
+                "alter": 0,
+                "step": "F",
+                "octave": 5
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "24B3EB52-1B03-4D58-8B6A-8CA3998DC99B",
+              "startTick": 720,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 67,
+                "alter": 0,
+                "step": "G",
+                "octave": 4
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "87BA8501-4132-41B8-AC3C-D90374BA07A7",
+              "startTick": 750,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 72,
+                "alter": 0,
+                "step": "C",
+                "octave": 5
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "1B9AF0C5-B7BB-4B76-8C68-47A457715C49",
+              "startTick": 780,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 77,
+                "alter": 0,
+                "step": "F",
+                "octave": 5
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "A01A1D31-0FF7-4B56-83CC-9BFD612316B1",
+              "startTick": 810,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 75,
+                "alter": -1,
+                "step": "E",
+                "octave": 5
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "47702AE3-F0DB-4651-8DB9-444C1212CEC8",
+              "startTick": 840,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 65,
+                "alter": 0,
+                "step": "F",
+                "octave": 4
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "8FBD9783-D3C2-43AB-9BEC-DB0BE6779601",
+              "startTick": 870,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 70,
+                "alter": -1,
+                "step": "B",
+                "octave": 4
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "FCECF689-C69A-49F3-AAA0-085444D2F4AD",
+              "startTick": 900,
+              "kind": "note"
+            },
+            {
+              "pitch": {
+                "midi": 75,
+                "alter": -1,
+                "step": "E",
+                "octave": 5
+              },
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "sixteenth"
+              },
+              "id": "12454BDA-CB2A-4BB9-9995-7934AB8881B0",
+              "startTick": 930,
+              "kind": "note"
+            }
+          ],
+          "startTick": 480,
+          "id": "B6CF8867-433B-4F63-AC11-CF23BB69E728"
+        },
+        {
+          "chords": [
+            {
+              "symbol": "Bbmaj7",
+              "rootAlter": -1,
+              "rootStep": "B",
+              "startTick": 960,
+              "musicXMLKind": "major-seventh",
+              "id": "9ABC0501-78D1-4C62-B3A1-F432644C8656"
+            }
+          ],
+          "events": [
+            {
+              "kind": "note",
+              "pitch": {
+                "step": "D",
+                "alter": 0,
+                "octave": 5,
+                "midi": 74
+              },
+              "startTick": 960,
+              "duration": {
+                "base": "whole",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "tieForward": true,
+              "id": "88BE034D-BBCE-4A4A-9594-295239D1F8EE"
+            }
+          ],
+          "startTick": 960,
+          "id": "524135D1-24B5-447F-9E09-E232CBFE535E"
+        },
+        {
+          "startTick": 1440,
+          "chords": [
+            {
+              "rootAlter": -1,
+              "symbol": "Bbmaj7",
+              "musicXMLKind": "major-seventh",
+              "rootStep": "B",
+              "startTick": 1440,
+              "id": "D4796597-CA5D-47B0-991F-FD64FCF11E1E"
+            }
+          ],
+          "id": "A69CEF36-505B-4159-9145-E8C1237F26E8",
+          "events": [
+            {
+              "kind": "note",
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "half"
+              },
+              "pitch": {
+                "midi": 74,
+                "alter": 0,
+                "step": "D",
+                "octave": 5
+              },
+              "startTick": 1440,
+              "id": "06DCF9F7-E1D1-4B20-8E47-8EE8C7F011BD"
+            },
+            {
+              "kind": "rest",
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "half"
+              },
+              "startTick": 1680,
+              "id": "02D1317D-8086-4684-839E-7AB5458B5ABF"
+            }
+          ]
+        }
+      ],
+      "title": "Lick 1",
+      "timeSignature": "4/4",
+      "composer": "Built-in",
+      "instrument": "piano",
+      "tempo": 140
+    },
+    "caretTick": 0,
+    "selectedEventID": null,
+    "createdAt": 0,
+    "updatedAt": 0
+  },
+  {
+    "id": "ff26eca8-f099-4034-aca0-83ded9e0c959",
+    "formatVersion": 1,
+    "score": {
+      "timeSignature": "4/4",
+      "formatVersion": 1,
+      "title": "Lick 2",
+      "keyName": "Cm",
+      "measures": [
+        {
+          "id": "A5FD4943-7675-4270-9542-DD17F0F3DE5D",
+          "startTick": 0,
+          "events": [
+            {
+              "startTick": 0,
+              "duration": {
+                "base": "half",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "id": "B6A4F5A8-EA5D-4502-BB12-3B0CA16787B2",
+              "kind": "rest"
+            },
+            {
+              "kind": "rest",
+              "duration": {
+                "base": "sixteenth",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "id": "D517B41E-790C-4399-B7EA-00A1750A1E36",
+              "startTick": 240
+            },
+            {
+              "startTick": 270,
+              "pitch": {
+                "octave": 6,
+                "alter": 0,
+                "midi": 89,
+                "step": "F"
+              },
+              "duration": {
+                "base": "thirtySecond",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "id": "E358E19B-306B-4283-BED6-5A2072017A37",
+              "kind": "note"
+            },
+            {
+              "kind": "note",
+              "duration": {
+                "base": "thirtySecond",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "pitch": {
+                "step": "E",
+                "midi": 87,
+                "octave": 6,
+                "alter": -1
+              },
+              "id": "91CB1DE2-DA19-4A2E-A2D6-E154A9DD4B17",
+              "startTick": 285
+            },
+            {
+              "startTick": 300,
+              "pitch": {
+                "octave": 6,
+                "alter": 0,
+                "midi": 86,
+                "step": "D"
+              },
+              "duration": {
+                "base": "thirtySecond",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "id": "DB0031F1-0AE6-440B-9750-47C0A9D51D1E",
+              "kind": "note"
+            },
+            {
+              "kind": "note",
+              "duration": {
+                "base": "thirtySecond",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "pitch": {
+                "step": "C",
+                "midi": 84,
+                "octave": 6,
+                "alter": 0
+              },
+              "id": "03E5F920-50A6-444B-AD5A-2916B5B6DDCF",
+              "startTick": 315
+            },
+            {
+              "startTick": 330,
+              "pitch": {
+                "octave": 5,
+                "alter": -1,
+                "midi": 82,
+                "step": "B"
+              },
+              "duration": {
+                "base": "thirtySecond",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "id": "3F353400-86D9-40CD-B998-01FDFD2A52AD",
+              "kind": "note"
+            },
+            {
+              "kind": "note",
+              "duration": {
+                "base": "thirtySecond",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "pitch": {
+                "step": "G",
+                "midi": 79,
+                "octave": 5,
+                "alter": 0
+              },
+              "id": "63F5EF1C-1E0C-46CE-9021-E91F02991726",
+              "startTick": 345
+            },
+            {
+              "startTick": 360,
+              "pitch": {
+                "octave": 5,
+                "alter": 0,
+                "midi": 77,
+                "step": "F"
+              },
+              "duration": {
+                "base": "thirtySecond",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "id": "93AE656F-CF32-4D0D-9DBA-2BCD809D50F8",
+              "kind": "note"
+            },
+            {
+              "kind": "note",
+              "duration": {
+                "base": "thirtySecond",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "pitch": {
+                "step": "E",
+                "midi": 75,
+                "octave": 5,
+                "alter": -1
+              },
+              "id": "C30321F4-6694-425F-BF99-ECF8EEA2D833",
+              "startTick": 375
+            },
+            {
+              "startTick": 390,
+              "pitch": {
+                "octave": 5,
+                "alter": 0,
+                "midi": 74,
+                "step": "D"
+              },
+              "duration": {
+                "base": "thirtySecond",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "id": "34FCF45B-2C3E-46F0-A637-37C78DE099A3",
+              "kind": "note"
+            },
+            {
+              "kind": "note",
+              "duration": {
+                "base": "thirtySecond",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "pitch": {
+                "step": "C",
+                "midi": 72,
+                "octave": 5,
+                "alter": 0
+              },
+              "id": "06DE580B-D6AE-4B09-BCB6-09EC7C0A58BB",
+              "startTick": 405
+            },
+            {
+              "startTick": 420,
+              "pitch": {
+                "octave": 4,
+                "alter": -1,
+                "midi": 70,
+                "step": "B"
+              },
+              "duration": {
+                "base": "thirtySecond",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "id": "852397DC-49EB-4750-AFB7-0315A520DF16",
+              "kind": "note"
+            },
+            {
+              "kind": "note",
+              "duration": {
+                "base": "thirtySecond",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "pitch": {
+                "step": "G",
+                "midi": 67,
+                "octave": 4,
+                "alter": 0
+              },
+              "id": "64478FAA-EAC7-42A1-9463-6397B0F1D5AD",
+              "startTick": 435
+            },
+            {
+              "startTick": 450,
+              "pitch": {
+                "octave": 4,
+                "alter": 0,
+                "midi": 65,
+                "step": "F"
+              },
+              "duration": {
+                "base": "thirtySecond",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "id": "4471328F-B40C-4406-8837-7AF7031A3C21",
+              "kind": "note"
+            },
+            {
+              "kind": "note",
+              "duration": {
+                "base": "thirtySecond",
+                "dots": 0,
+                "tuplet": "none"
+              },
+              "pitch": {
+                "step": "E",
+                "midi": 63,
+                "octave": 4,
+                "alter": -1
+              },
+              "id": "1D9C8673-C2A7-4718-B064-31CFE8FB1D54",
+              "startTick": 465
+            }
+          ],
+          "chords": []
+        },
+        {
+          "id": "DBDA2949-BC1B-4AE2-961C-552700DE2140",
+          "startTick": 480,
+          "events": [
+            {
+              "kind": "note",
+              "duration": {
+                "base": "thirtySecond",
+                "tuplet": "none",
+                "dots": 0
+              },
+              "pitch": {
+                "midi": 61,
+                "step": "D",
+                "alter": -1,
+                "octave": 4
+              },
+              "id": "1D81D6C0-0F4C-4C2E-8F40-2F4458D6DA71",
+              "startTick": 480
+            },
+            {
+              "id": "8A3A0E1F-E646-481C-8EAD-0B806772ED4C",
+              "kind": "note",
+              "startTick": 495,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 4,
+                "midi": 62,
+                "step": "D",
+                "alter": 0
+              }
+            },
+            {
+              "id": "316CAC68-5CC9-428E-8954-C2C500F6AA07",
+              "kind": "note",
+              "startTick": 510,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 4,
+                "midi": 65,
+                "step": "F",
+                "alter": 0
+              }
+            },
+            {
+              "id": "91DC40B5-F7D2-435B-B950-37222A99414B",
+              "kind": "note",
+              "startTick": 525,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 4,
+                "midi": 69,
+                "step": "A",
+                "alter": 0
+              }
+            },
+            {
+              "id": "567A00E7-A4A0-49FD-A667-09F1227226B6",
+              "kind": "note",
+              "startTick": 540,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 5,
+                "midi": 72,
+                "step": "C",
+                "alter": 0
+              }
+            },
+            {
+              "id": "8C65DA7F-D41E-46D8-99D0-0B530BC72980",
+              "kind": "note",
+              "startTick": 555,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 4,
+                "midi": 69,
+                "step": "A",
+                "alter": 0
+              }
+            },
+            {
+              "id": "2EC8BDC7-92A5-48E9-952D-ADB36CFC16C0",
+              "kind": "rest",
+              "startTick": 570,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              }
+            },
+            {
+              "id": "F21201E8-059F-4F1A-A014-36D5F8576031",
+              "kind": "note",
+              "startTick": 585,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 5,
+                "midi": 72,
+                "step": "C",
+                "alter": 0
+              }
+            },
+            {
+              "id": "0F2D8576-9E8D-4977-83EA-A86B424076F9",
+              "kind": "note",
+              "startTick": 600,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 5,
+                "midi": 73,
+                "step": "D",
+                "alter": -1
+              }
+            },
+            {
+              "id": "F4D57D06-6A1D-44A2-8E1F-9E5442DDC3D3",
+              "kind": "note",
+              "startTick": 615,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 5,
+                "midi": 74,
+                "step": "D",
+                "alter": 0
+              }
+            },
+            {
+              "id": "1F259AA7-FB09-4875-BF49-C23BB640F22C",
+              "kind": "note",
+              "startTick": 630,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 5,
+                "midi": 75,
+                "step": "E",
+                "alter": -1
+              }
+            },
+            {
+              "id": "ED5CA065-81E1-4037-9C5C-09871AF4ABCB",
+              "kind": "note",
+              "startTick": 645,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 5,
+                "midi": 76,
+                "step": "E",
+                "alter": 0
+              }
+            },
+            {
+              "id": "FDF6E80F-6DD9-4A6A-BD7A-19A7AC680AB5",
+              "kind": "note",
+              "startTick": 660,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 5,
+                "midi": 79,
+                "step": "G",
+                "alter": 0
+              }
+            },
+            {
+              "id": "DC54C561-2294-408F-B2A9-DA9E83144946",
+              "kind": "note",
+              "startTick": 675,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 5,
+                "midi": 76,
+                "step": "E",
+                "alter": 0
+              }
+            },
+            {
+              "id": "1CEDCA20-AC1A-444D-A3AB-B20C588BC003",
+              "kind": "note",
+              "startTick": 690,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 5,
+                "midi": 75,
+                "step": "E",
+                "alter": -1
+              }
+            },
+            {
+              "id": "ECD42140-2BA4-4298-AB07-CB53B1FDCAF0",
+              "kind": "note",
+              "startTick": 705,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 5,
+                "midi": 74,
+                "step": "D",
+                "alter": 0
+              }
+            },
+            {
+              "id": "EA4CAF6E-E0B5-4F43-A5F5-1780963548D2",
+              "kind": "note",
+              "startTick": 720,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 4,
+                "midi": 71,
+                "step": "B",
+                "alter": 0
+              }
+            },
+            {
+              "id": "9DF0096C-440D-4002-AC26-A01C1D527C32",
+              "kind": "note",
+              "startTick": 735,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 4,
+                "midi": 68,
+                "step": "A",
+                "alter": -1
+              }
+            },
+            {
+              "id": "54C72122-E848-4648-B2A6-05E5939620B1",
+              "kind": "note",
+              "startTick": 750,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 5,
+                "midi": 76,
+                "step": "E",
+                "alter": 0
+              }
+            },
+            {
+              "id": "CB9B222F-97D3-44BE-9A0F-B29A7951D461",
+              "kind": "note",
+              "startTick": 765,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 4,
+                "midi": 71,
+                "step": "B",
+                "alter": 0
+              }
+            },
+            {
+              "id": "765607F1-D405-4E6A-8D19-F9C4FCCF15EE",
+              "kind": "note",
+              "startTick": 780,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 4,
+                "midi": 68,
+                "step": "A",
+                "alter": -1
+              }
+            },
+            {
+              "id": "CA6BD022-3314-4A40-8AA7-A8A0B0366DE4",
+              "kind": "note",
+              "startTick": 795,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 4,
+                "midi": 65,
+                "step": "F",
+                "alter": 0
+              }
+            },
+            {
+              "id": "CAF0BAFD-BD53-41B2-84EB-BB65C62DA174",
+              "kind": "note",
+              "startTick": 810,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 3,
+                "midi": 59,
+                "step": "B",
+                "alter": 0
+              }
+            },
+            {
+              "id": "8668CD3A-0ABA-485A-9B6B-4B542BDEBD80",
+              "kind": "note",
+              "startTick": 825,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 3,
+                "midi": 56,
+                "step": "A",
+                "alter": -1
+              }
+            },
+            {
+              "id": "2C9E7958-716B-46F0-858B-D9DE012DAB71",
+              "kind": "note",
+              "startTick": 840,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 4,
+                "midi": 64,
+                "step": "E",
+                "alter": 0
+              }
+            },
+            {
+              "id": "8A874D02-B873-4245-A44E-99B563771FF1",
+              "kind": "note",
+              "startTick": 855,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 3,
+                "midi": 59,
+                "step": "B",
+                "alter": 0
+              }
+            },
+            {
+              "id": "5A88089D-746D-4646-8727-EA0D3121441C",
+              "kind": "note",
+              "startTick": 870,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 4,
+                "midi": 64,
+                "step": "E",
+                "alter": 0
+              }
+            },
+            {
+              "id": "E3580B5E-E92C-41A4-8161-CF8B162FC2C0",
+              "kind": "note",
+              "startTick": 885,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 3,
+                "midi": 59,
+                "step": "B",
+                "alter": 0
+              }
+            },
+            {
+              "id": "FE70457E-1E7D-47DB-83B5-3904912EFB13",
+              "kind": "note",
+              "startTick": 900,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 3,
+                "midi": 56,
+                "step": "A",
+                "alter": -1
+              }
+            },
+            {
+              "id": "F39DCAAC-77C6-48BF-AA69-2AB3CA196096",
+              "kind": "note",
+              "startTick": 915,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 3,
+                "midi": 53,
+                "step": "F",
+                "alter": 0
+              }
+            },
+            {
+              "id": "6A0FEC2A-9F68-412B-B4E2-352F6D3D006A",
+              "kind": "note",
+              "startTick": 930,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 3,
+                "midi": 52,
+                "step": "E",
+                "alter": 0
+              }
+            },
+            {
+              "id": "25D5A826-222E-496E-A035-A3ABBF3332DA",
+              "kind": "note",
+              "startTick": 945,
+              "duration": {
+                "dots": 0,
+                "tuplet": "none",
+                "base": "thirtySecond"
+              },
+              "pitch": {
+                "octave": 3,
+                "midi": 50,
+                "step": "D",
+                "alter": 0
+              }
+            }
+          ],
+          "chords": [
+            {
+              "musicXMLKind": "minor-seventh",
+              "rootAlter": 0,
+              "symbol": "Dm7",
+              "id": "8435A360-20E8-4435-B977-DEB87CAF653B",
+              "startTick": 480,
+              "rootStep": "D"
+            },
+            {
+              "musicXMLKind": "dominant",
+              "rootAlter": 0,
+              "symbol": "G7",
+              "id": "082E4F81-C127-4C72-BEEB-3C6ABCC7548E",
+              "startTick": 720,
+              "rootStep": "G"
+            }
+          ]
+        },
+        {
+          "events": [],
+          "id": "D0FBE126-FEB4-46C4-8389-EF864FA2C00E",
+          "startTick": 960,
+          "chords": [
+            {
+              "symbol": "Cm7",
+              "startTick": 960,
+              "rootAlter": 0,
+              "musicXMLKind": "minor-seventh",
+              "rootStep": "C",
+              "id": "EAB7E9F9-EEE9-4EDF-94AD-AA85F85DD4AB"
+            }
+          ]
+        }
+      ],
+      "tempo": 80,
+      "composer": "Built-in",
+      "instrument": "guitar"
+    },
+    "caretTick": 0,
+    "selectedEventID": null,
+    "createdAt": 0,
+    "updatedAt": 0
+  }
+]

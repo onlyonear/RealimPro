@@ -17,8 +17,13 @@ struct JazzSong: Identifiable, Hashable, Codable {
     var repeatsNotExpanded: Bool = false
     var navigationNotExpanded: Bool = false
 
+    // [Lick Collection] 来源标识 / 源文档稳定身份 / 修订号（可选；旧档解码为 nil）
+    let source: String?
+    let lickDocumentID: UUID?
+    let lickRevision: Int?
+
     // MARK: - 自定义初始化器（确保参数顺序明确，避免编译器推断问题）
-    init(id: UUID = UUID(), title: String, composer: String, style: String, tempo: Int, key: String, timeSignature: String = "4/4", measures: [[String]], measureDurations: [[Double]] = [], sectionMarkers: [Int: String] = [:], hasMixedTimeSignature: Bool = false, repeatsNotExpanded: Bool = false, navigationNotExpanded: Bool = false) {
+    init(id: UUID = UUID(), title: String, composer: String, style: String, tempo: Int, key: String, timeSignature: String = "4/4", measures: [[String]], measureDurations: [[Double]] = [], sectionMarkers: [Int: String] = [:], hasMixedTimeSignature: Bool = false, repeatsNotExpanded: Bool = false, navigationNotExpanded: Bool = false, source: String? = nil, lickDocumentID: UUID? = nil, lickRevision: Int? = nil) {
         self.id = id
         self.title = title
         self.composer = composer
@@ -31,6 +36,9 @@ struct JazzSong: Identifiable, Hashable, Codable {
         self.hasMixedTimeSignature = hasMixedTimeSignature
         self.repeatsNotExpanded = repeatsNotExpanded
         self.navigationNotExpanded = navigationNotExpanded
+        self.source = source
+        self.lickDocumentID = lickDocumentID
+        self.lickRevision = lickRevision
         
         // 如果没有传入时值，自动计算平均分配作为兜底
         if measureDurations.isEmpty {
