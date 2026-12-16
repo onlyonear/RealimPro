@@ -59,6 +59,8 @@ struct LickEditorWorkbench: View {
     @State private var showTempoCard = false
     /// 浮层内 BPM 暂存值；瞬态视图值，不回写文档、不进草稿/导出/撤销栈。
     @State private var draftTempo: Int = 120
+    /// [MET-1a] 与 Pad 共用同一节拍器单例；Lick 拍号固定 4/4。
+    @ObservedObject private var metronome = MetronomeEngine.shared
     /// Save 二选一动作表：存草稿 / 入 Lick Collection。
     @State private var showSaveDialog = false
     /// 乐器选择呼出卡片。
@@ -180,7 +182,18 @@ struct LickEditorWorkbench: View {
                     viewModel.dispatch(.setTempo(next))
                 }
             }
+            .onChange(of: draftTempo) { newValue in
+                // [MET-1a] 未播放 free 试听跟随弹层草稿 BPM；播放同步属 MET-1b。
+                metronome.update(bpm: newValue)
+            }
+            .onChange(of: playback.isPlaying) { playing in
+                // [MET-1a P1-4] 进入播放即停 free（覆盖所有播放入口/外部回调）。
+                if playing { metronome.stop() }
+            }
             .onDisappear {
+                // [MET-1a P1-5] 显式停拍：只开 free、未启动回听时 playback.stop() 会 guard return，
+                // detach() 不保证停节拍器，不能依赖它兜底。
+                metronome.stop()
                 viewModel.playbackStopHook = nil
                 playback.detach()
             }
@@ -189,6 +202,7 @@ struct LickEditorWorkbench: View {
             }
             .onChange(of: scenePhase) { phase in
                 if phase == .background || phase == .inactive {
+                    metronome.stop()
                     viewModel.flush()
                 } else if phase == .active {
                     resendPulse += 1
@@ -323,8 +337,22 @@ struct LickEditorWorkbench: View {
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showTempoCard) {
-            TempoPopoverCard(tempo: draftTempoBinding)
-                .frame(width: 280, height: 200)
+            TempoPopoverCard(
+                tempo: draftTempoBinding,
+                metronomeOn: Binding(
+                    get: { metronome.isOn },
+                    set: { on in
+                        guard on else {
+                            metronome.stop()
+                            return
+                        }
+                        // [MET-1a P1-1] 播放/暂停态不允许 free ON，图标靠绑定回弹。
+                        guard !playback.isPlaying, !playback.isPaused else { return }
+                        metronome.start(bpm: draftTempo, meter: .fourFour)
+                    }
+                )
+            )
+            .frame(width: 280, height: 200)
         }
         .accessibilityLabel("Edit tempo")
     }

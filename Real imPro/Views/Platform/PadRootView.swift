@@ -39,6 +39,8 @@ struct PadRootView: View {
     @State private var generationToken: UUID = UUID()
     
     @Environment(\.horizontalSizeClass) var horizontalSizeClass
+    // [MET-1a] 进后台/系统中断（inactive）时停节拍器；Pad 原先无 scenePhase 监听。
+    @Environment(\.scenePhase) private var metronomeScenePhase
     @EnvironmentObject var iapManager: IAPManager
     
     // 侧边栏显示状态
@@ -860,6 +862,8 @@ struct PadRootView: View {
     /// 进入 Lick 编辑器前停止主曲回放并复位主曲传输 UI（不清 generatedSolo /
     /// 歌单 / 主曲数据；退出编辑器后不自动恢复播放）。host 经 onWillEnterEditor 回调。
     private func resetMainTransportForLick() {
+        // [MET-1a] 进 Lick 的可靠出口（host 嵌在 body，Pad onDisappear 不保证触发）：先停节拍器。
+        MetronomeEngine.shared.stop()
         JazzMidiPlayer.shared.stop()
         isPlaying = false
         isPaused = false
@@ -1666,6 +1670,8 @@ struct PadRootView: View {
     @StateObject private var tradingDisplay = TradingDisplay.shared
     @StateObject private var tradingCoordinator = TradingCoordinator()
     @State private var tempo: Int = 120
+    // [MET-1a] 节拍器为全局单例：Pad/Lick 共用一个定时器，避免 cover 覆盖时双层叠音。
+    @ObservedObject private var metronome = MetronomeEngine.shared
     @State private var selectedKey: String = "C"
     // [TopBar] BPM/调号 popover 卡片显示状态
     @State private var showTempoCard: Bool = false
@@ -3232,6 +3238,8 @@ struct PadRootView: View {
         }
         #endif
         .onDisappear {
+            // [MET-1a] 真正离开 Pad 的兜底停止（clickSampler 不随播放器 stop 清理）。
+            metronome.stop()
             generationTask?.cancel()   // 🌟 P0-1: 离开页面时取消后台生成，避免白跑
             // [P1修复] 退页作废旧令牌；被取消任务回调会被守卫拦截、不再执行 isGenerating=false，
             // 而 onAppear 不复位转圈，故此处必须显式复位，避免退页再回转圈常驻/生成键永久禁用。
@@ -3244,6 +3252,8 @@ struct PadRootView: View {
         JazzMidiPlayer.shared.onKeyVisualReset = nil
         }
         .onChange(of: selectedSong) { newSong in
+            // [MET-1a] 切歌必停；新拍号在下次点亮时重新解析。
+            metronome.stop()
             if let song = newSong {
                 // [For Soloist 方案甲] 资源联动：仅在该歌单内临时切到对应大师，离开恢复用户原值
                 if let targetResource = forSoloistLibrary?.resource(for: song) {
@@ -3361,6 +3371,8 @@ struct PadRootView: View {
         .onChange(of: tempo) { newTempo in
             // 实时调整播放速度（播放中也能调）
             JazzMidiPlayer.shared.setTempo(Double(newTempo))
+            // [MET-1a] free 节拍器运行中则按新 BPM 重建；未运行仅更新待生效值。
+            metronome.update(bpm: newTempo)
         }
         // [方案21] 原 4 个 melody 加花失效 onChange（乐手/圆点/色彩档变化即回退原旋律）已删除：
         // Guide/Basic/Master 改这些设置统一"下次点生成生效"，不自动清当前结果。
@@ -3745,8 +3757,26 @@ struct PadRootView: View {
                     .buttonStyle(.plain)
                     .disabled(tradingCoordinator.isRunning)
                     .popover(isPresented: $showTempoCard) {
-                        TempoPopoverCard(tempo: $tempo)
-                            .frame(width: 280, height: 200)
+                        TempoPopoverCard(
+                            tempo: $tempo,
+                            metronomeOn: Binding(
+                                get: { metronome.isOn },
+                                set: { on in
+                                    guard on else {
+                                        metronome.stop()
+                                        return
+                                    }
+                                    // [MET-1a P1-1] 播放/暂停态不允许进入 free ON，图标靠绑定回弹。
+                                    guard !isPlaying, !isPaused else { return }
+                                    let parsed = MetronomeMeter.parseWithInvalidRaw(selectedSong?.timeSignature)
+                                    if let invalid = parsed.invalidRaw {
+                                        dprint("⚠️ MET 拍号无法识别，回退 4/4: \(invalid)")
+                                    }
+                                    metronome.start(bpm: tempo, meter: parsed.meter)
+                                }
+                            )
+                        )
+                        .frame(width: 280, height: 200)
                     }
                     
                     // [P2.2] 分隔线留白 3 → 紧凑竖屏 5 / 其余 8（放松 BPM-拍号间距）
@@ -4083,6 +4113,8 @@ struct PadRootView: View {
                     isPaused = false
                     showOriginalMelody = false   // [G5] 进入 Trading 瞬间切到展开 Solo 视图
                     tradingCoordinator.repeatCount = repeatCount   // [Repeat] 启动前同步
+                    // [MET-1a] 进 Trading 前停 free 节拍器，避免与其 count-in 重叠。
+                    metronome.stop()
                     // [MIDI Passthrough] 先同步关直通（同一主线程闭包），再开会话，杜绝重叠窗口双响
                     MIDIPassthrough.engine.suspend()
                     tradingCoordinator.start(roadmap: skeleton,
@@ -4465,7 +4497,10 @@ struct PadRootView: View {
                 // [PianoRoll M1-r1] 传输态合并裁决：延迟到本轮 isPlaying/isPaused 写入完成后读最终值，
                 // 覆盖手动暂停/恢复/停止、风格暂停分支、重新生成、切链路、系统中断等全部出口；
                 // 恢复瞬间的 (false,false) 中间态不会误清零（resolveTransport 内 paused/playing 优先）。
-                .onChange(of: isPlaying) { _ in
+                .onChange(of: isPlaying) { playing in
+                    // [MET-1a P1-4] 节拍器先开、再进入播放：立即停 free，避免与伴奏错位并行。
+                    // 播放/暂停中手动开启已在卡片 Binding 处拦截，这里是状态变化兜底。MET-1b 改为切入同步。
+                    if playing { metronome.stop() }
                     Task { @MainActor in
                         self.pianoRollStore.resolveTransport(playing: self.isPlaying, paused: self.isPaused)
                         // [M2-b] Keys 不保留冻结长音：暂停或最终非播放即清；恢复瞬态多清一次幂等无害
@@ -4483,8 +4518,17 @@ struct PadRootView: View {
                 }
                 // [MIDI Passthrough] 会话结束兜底：isRunning 变 false（自然结束/手动停止）→ 恢复直通
                 .onChange(of: tradingCoordinator.isRunning) { running in
-                    if !running {
+                    // [MET-1a] Trading 运行态双保险：启动动作处已停，这里覆盖其它置位路径。
+                    if running {
+                        metronome.stop()
+                    } else {
                         MIDIPassthrough.engine.resume()
+                    }
+                }
+                // [MET-1a] App 进后台或被系统中断（inactive：来电/控制中心等）时停拍。
+                .onChange(of: metronomeScenePhase) { phase in
+                    if phase == .background || phase == .inactive {
+                        metronome.stop()
                     }
                 }
                 // 自动联动①：Grammar 卡 Grammar File（selectedAlgorithm）→ 覆盖 soloInstrument。

@@ -1198,6 +1198,21 @@ class JazzMidiPlayer {
         }
     }
 
+    /// MET-1a 节拍器点击：独立低力度，避免盖过 solo/伴奏。
+    /// 复用同一 clickSampler / GM 边击(37)·踩镲(42) / ch9，但不改动 Trading
+    /// 数拍 `click(accent:)` 的 115/78 力度与 `sampler.volume = 0.85`。
+    /// 线程安全：可从节拍器后台定时器队列调用。
+    func metronomeTick(accent: Bool) {
+        guard let m = clickSampler else { return }
+        let note: UInt8 = accent ? 37 : 42
+        // 真机耳验可在强拍 52...68 / 弱拍 34...48 微调，终值记入落地记录。
+        let vel: UInt8 = accent ? 60 : 40
+        m.startNote(note, withVelocity: vel, onChannel: 9)
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.05) {
+            m.stopNote(note, onChannel: 9)
+        }
+    }
+
     /// 数拍采样器是否就绪（探针用）
     var isClickReady: Bool { clickReady }
 
