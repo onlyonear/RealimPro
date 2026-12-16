@@ -512,7 +512,9 @@ class JazzMidiPlayer {
     /// bossa=bossa.sty、waltz=爵士华尔兹 waltz.sty、latin=latin-new.sty；未知风格回退 swing。
     /// 把 solo（从 startIndex 起）展平成「和弦段」序列：一小节一个和弦=一段(整小节)，
     /// 一小节多个和弦=多段(各占其拍数)。伴奏时间线从 0 开始，故段起点用相对 j*globalSpm。
-    private static func buildChordSegments(solo: [GeneratedMeasure], startIndex: Int, globalSpm: Int) -> [ChordSegment] {
+    // [M-E1a] 由 private 放宽为模块内可见：离线 MIDI 导出（MIDIExportBuilder）复用同一和弦段时间线，
+    // 函数体零改动；不复制小节/和弦时长算法，避免与弱起/变拍号修复（TD-42-2）漂移。
+    static func buildChordSegments(solo: [GeneratedMeasure], startIndex: Int, globalSpm: Int) -> [ChordSegment] {
         var segs: [ChordSegment] = []
         let count = solo.count - startIndex
         for j in 0..<count {

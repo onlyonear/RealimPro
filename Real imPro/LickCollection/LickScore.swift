@@ -407,7 +407,9 @@ struct LickChord: Codable, Equatable, Identifiable {
         "suspended-fourth", "suspended-second", "augmented-seventh", "power"
     ]
 
-    private static func kindForCanonical(_ canonical: String) -> String {
+    /// [M-E1b] 由 MusicXML lead sheet 导出模块（LeadSheetChordSymbol）复用，
+    /// 与 Lick 录入/校验保持同一套 canonical→MusicXML kind 归并，避免复制映射表。
+    static func kindForCanonical(_ canonical: String) -> String {
         // 减七 / 减三
         if canonical == "Co7" || canonical == "Co7M7" || canonical == "CoM7" { return "diminished-seventh" }
         if canonical == "Co" { return "diminished" }

@@ -1236,6 +1236,117 @@ struct PadRootView: View {
         return repeated
     }
 
+    // MARK: - [M-E1a] MIDI 导出
+
+    /// 导出基础可用条件：有谱、非生成中、Trading 会话未运行。
+    /// 播放/暂停中不禁用——导出走只读纯展开（RepeatExportExpander），不写任何播放/Repeat 状态。
+    private var exportActionsAllowed: Bool {
+        !displayedMeasures.isEmpty
+        && !isGenerating
+        && !tradingCoordinator.isRunning
+    }
+
+    /// 各格式独立重入态；Menu 在任一导出 busy 时整体显示进度并禁用。
+    private var midiExportAllowed: Bool { exportActionsAllowed && !isExportingMIDI }
+    private var xmlExportAllowed: Bool { exportActionsAllowed && !isExportingXML }
+
+    private func performMIDIExport() {
+        guard midiExportAllowed else { return }
+        // 不调用 makeRepeatPlayback()：它会写 playbackMeasures/generatedSoloRepeats 并归零遍索引。
+        let expansion = RepeatExportExpander.expand(
+            displayed: displayedMeasures,
+            passes: repeatCount,
+            showOriginalMelody: showOriginalMelody,
+            playbackMeasures: playbackMeasures,
+            measuresPerRepeat: measuresPerRepeat
+        )
+        let measures = expansion.measures
+        guard !measures.isEmpty else { return }
+
+        isExportingMIDI = true
+        let bpm = Double(tempo)
+        let style = selectedStyle.rawValue
+        let title = selectedSong?.title ?? "Untitled"
+
+        // 数据量为单曲目量级，同步纯生成即可（外审允许 MainActor 计算并显示 busy）；
+        // 不调用 play/stop、不清 LiveKeys/Roll、不改 Repeat 与播放头。
+        do {
+            let payload = try MIDIExportBuilder.makeMIDI(
+                measures: measures,
+                bpm: bpm,
+                style: style
+            )
+            #if DEBUG
+            print("[M-E1a] MIDI export measures=\(payload.measureCount) " +
+                  "solo=\(payload.soloCount) piano=\(payload.pianoCount) " +
+                  "bass=\(payload.bassCount) drum=\(payload.drumCount) " +
+                  "workerCache=\(expansion.usedWorkerCache) bytes=\(payload.data.count)")
+            #endif
+            midiExportBaseName = ExportFilename.baseName(title: title)
+            midiExportDocument = ExportMIDIDocument(data: payload.data)
+            isExportingMIDI = false
+            showMIDIExporter = true
+        } catch {
+            isExportingMIDI = false
+            midiExportErrorMessage = error.localizedDescription
+            showMIDIExportError = true
+        }
+    }
+
+    // [M-E1b] MusicXML lead sheet 导出（仅旋律+和弦；Repeat 只读展开；不碰播放/Repeat/高亮状态）。
+    private func performMusicXMLExport() {
+        guard xmlExportAllowed else { return }
+
+        let expansion = RepeatExportExpander.expand(
+            displayed: displayedMeasures,
+            passes: repeatCount,
+            showOriginalMelody: showOriginalMelody,
+            playbackMeasures: playbackMeasures,
+            measuresPerRepeat: measuresPerRepeat
+        )
+        let measures = expansion.measures
+        guard !measures.isEmpty else { return }
+
+        isExportingXML = true
+        let title = selectedSong?.title ?? "Untitled"
+        let composer = selectedSong?.composer ?? ""
+        let key = selectedKey
+        let timeSignature = selectedSong?.timeSignature
+        let mixedMeter = selectedSong?.hasMixedTimeSignature ?? false
+
+        do {
+            let payload = try LeadSheetMusicXMLExporter.export(
+                measures: measures,
+                title: title,
+                composer: composer,
+                selectedKey: key,
+                songTimeSignature: timeSignature,
+                songMixedMeter: mixedMeter,
+                passes: expansion.passes,
+                usedWorkerCache: expansion.usedWorkerCache
+            )
+            #if DEBUG
+            let report = payload.report
+            print("[M-E1b] XML export measures=\(report.measureCount) atoms=\(report.atomCount) " +
+                  "harmonies=\(report.harmonyCount) ties=\(report.tieCount) " +
+                  "graces=\(report.graceCount) passes=\(report.passes) " +
+                  "workerCache=\(report.usedWorkerCache) bytes=\(payload.data.count)")
+            for warning in report.warnings {
+                print("[M-E1b][warn] \(warning)")
+            }
+            #endif
+
+            xmlExportBaseName = ExportFilename.baseName(title: title)
+            xmlExportDocument = ExportMusicXMLDocument(data: payload.data)
+            isExportingXML = false
+            showXMLExporter = true
+        } catch {
+            isExportingXML = false
+            xmlExportErrorMessage = error.localizedDescription
+            showXMLExportError = true
+        }
+    }
+
     // MARK: - 设置面板开关
     @State private var showSettings = false
     
@@ -1559,7 +1670,23 @@ struct PadRootView: View {
     // [TopBar] BPM/调号 popover 卡片显示状态
     @State private var showTempoCard: Bool = false
     @State private var showKeyCard: Bool = false
-    
+
+    // [M-E1a] MIDI 导出（系统文件保存面板 + 错误提示；导出为离线纯数据，不碰播放状态）
+    @State private var isExportingMIDI = false
+    @State private var showMIDIExporter = false
+    @State private var midiExportDocument: ExportMIDIDocument?
+    @State private var midiExportBaseName = "Untitled"
+    @State private var showMIDIExportError = false
+    @State private var midiExportErrorMessage = ""
+
+    // [M-E1b] MusicXML lead sheet 导出（独立文件面板/错误提示；取消不弹错）。
+    @State private var isExportingXML = false
+    @State private var showXMLExporter = false
+    @State private var xmlExportDocument: ExportMusicXMLDocument?
+    @State private var xmlExportBaseName = "Untitled"
+    @State private var showXMLExportError = false
+    @State private var xmlExportErrorMessage = ""
+
     // MARK: - 🎛️ 调音台状态
     @State private var saxVolume: Float     = 0.8
     @State private var pianoVolume: Float   = 0.8
@@ -3918,6 +4045,23 @@ struct PadRootView: View {
             // 🌟 P0-2: 分隔线左右留白 12→8，为生成键 44pt 热区腾水平空间（纯装饰，不影响信息控件）
             Rectangle().fill(Color.gray.opacity(0.2)).frame(width: 1, height: 22).padding(.horizontal, 8)
 
+            // [M-E1b] 导出格式菜单（MIDI / MusicXML）：替换 M-E1a 单按钮。
+            // label 仍是同一 44pt 框、同一图标与 -1pt 光学偏移，不新增顶栏宽度、
+            // 不改魔法棒 trailing 常量；宽度由模式胶囊弹性 Spacer 让位，全尺寸/分屏截图为验收门。
+            ExportFormatMenu(
+                enabled: exportActionsAllowed,
+                midiBusy: isExportingMIDI,
+                xmlBusy: isExportingXML,
+                onMIDI: {
+                    triggerImpactHaptic(.light)
+                    performMIDIExport()
+                },
+                onMusicXML: {
+                    triggerImpactHaptic(.light)
+                    performMusicXMLExport()
+                }
+            )
+
             Button(action: {
                 triggerImpactHaptic(.medium)   // 🌟 P0-2
                 // [M2-10] Trading：魔法棒＝直接启动会话（不跑离线生成管线），启动前先清旧累积谱
@@ -3968,6 +4112,9 @@ struct PadRootView: View {
                 Image(systemName: "wand.and.stars")
                     .font(.title3)
                     .foregroundColor(selectedSong == nil ? .gray : .orange)
+                    // [M-E1a 对齐微调] 与左侧导出键同组：线性魔法棒视觉重心略低于 play/stop 实心图标，
+                    // 做 1pt 光学上移；仅移动 glyph 像素，外层 44pt 框、热区与 trailing 常量不变。
+                    .offset(y: -1)
             }
             .buttonStyle(PressableButtonStyle())
             .disabled(
@@ -3988,6 +4135,48 @@ struct PadRootView: View {
         }
         .frame(height: 56)
         .background(.ultraThinMaterial)
+        // [M-E1a] 系统“存到文件”面板（规避 iPad 分享 popover 锚点）；取消不弹错误。
+        .fileExporter(
+            isPresented: $showMIDIExporter,
+            document: midiExportDocument,
+            contentType: ExportMIDIDocument.midiType,
+            defaultFilename: midiExportBaseName
+        ) { result in
+            if case .failure(let error) = result {
+                let nsError = error as NSError
+                if nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError {
+                    return
+                }
+                midiExportErrorMessage = error.localizedDescription
+                showMIDIExportError = true
+            }
+        }
+        .alert("Export Failed", isPresented: $showMIDIExportError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(midiExportErrorMessage)
+        }
+        // [M-E1b] MusicXML 系统“存到文件”面板；取消不弹错误。
+        .fileExporter(
+            isPresented: $showXMLExporter,
+            document: xmlExportDocument,
+            contentType: ExportFileTypes.musicXML,
+            defaultFilename: xmlExportBaseName
+        ) { result in
+            if case .failure(let error) = result {
+                let nsError = error as NSError
+                if nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError {
+                    return
+                }
+                xmlExportErrorMessage = error.localizedDescription
+                showXMLExportError = true
+            }
+        }
+        .alert("Export Failed", isPresented: $showXMLExportError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(xmlExportErrorMessage)
+        }
     }
     
     // MARK: - 五线谱视图
