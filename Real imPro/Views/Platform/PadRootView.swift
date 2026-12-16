@@ -1673,6 +1673,8 @@ struct PadRootView: View {
     // [MET-1a] 节拍器为全局单例：Pad/Lick 共用一个定时器，避免 cover 覆盖时双层叠音。
     @ObservedObject private var metronome = MetronomeEngine.shared
     @State private var selectedKey: String = "C"
+    // [C1 和弦谱] 谱式：默认五线谱，不持久化；切歌/成功生成/进入 Trading 复位为 notation。
+    @State private var chordScoreMode: ChordScoreMode = .notation
     // [TopBar] BPM/调号 popover 卡片显示状态
     @State private var showTempoCard: Bool = false
     @State private var showKeyCard: Bool = false
@@ -3254,6 +3256,8 @@ struct PadRootView: View {
         .onChange(of: selectedSong) { newSong in
             // [MET-1a] 切歌必停；新拍号在下次点亮时重新解析。
             metronome.stop()
+            // [C1 和弦谱] 切歌不记忆谱式，回五线谱。
+            chordScoreMode = .notation
             if let song = newSong {
                 // [For Soloist 方案甲] 资源联动：仅在该歌单内临时切到对应大师，离开恢复用户原值
                 if let targetResource = forSoloistLibrary?.resource(for: song) {
@@ -4120,6 +4124,8 @@ struct PadRootView: View {
                     isPlaying = false   // 复位可能仍在进行的普通回放
                     isPaused = false
                     showOriginalMelody = false   // [G5] 进入 Trading 瞬间切到展开 Solo 视图
+                    // [C1 和弦谱] 成功进入 Trading（已过 source 非空 guard）强制回五线谱。
+                    chordScoreMode = .notation
                     tradingCoordinator.repeatCount = repeatCount   // [Repeat] 启动前同步
                     // [MET-1a] 进 Trading 前停 free 节拍器，避免与其 count-in 重叠。
                     metronome.stop()
@@ -4139,6 +4145,8 @@ struct PadRootView: View {
                     return
                 }
                 generatedSolo.removeAll()
+                // [C1 和弦谱] 付费门已通过、真正开始生成：自动回五线谱。
+                chordScoreMode = .notation
                 JazzMidiPlayer.shared.stop()
                 self.playingNoteId = ""
                 self.startMeasureIndex = 0
@@ -4289,6 +4297,51 @@ struct PadRootView: View {
         return playlists.contains { $0.name == lib.name && $0.songs.contains { $0.id == song.id } }
     }
 
+    // [C1 和弦谱] 展示模型：元数据（段落/时值/拍号）全部取自原 selectedSong，
+    // 仅在 Formatter 内做展示层 slash-aware 转调；不调用会丢 sectionMarkers 的 transposeSong。
+    private var chordChartSong: ChordChartSong? {
+        guard let s = selectedSong else { return nil }
+        let semitones = Self.semitoneDifference(from: s.key, to: selectedKey)
+        let preferSharps = Self.isSharpKey(selectedKey)
+        return ChordChartFormatter.makeSong(
+            title: s.title,
+            composer: s.composer,
+            style: s.style,
+            tempo: s.tempo,
+            keyName: selectedKey,
+            timeSignature: s.timeSignature,
+            measures: s.measures,
+            measureDurations: s.measureDurations,
+            sectionMarkers: s.sectionMarkers,
+            transposeSemitones: semitones,
+            preferSharps: preferSharps
+        )
+    }
+
+    // [C1 和弦谱] 左上角谱式切换键；Trading 运行中禁用。与原 #/pencil 同为 30pt 视觉 + 44pt 热区。
+    private var chordModeToggleButton: some View {
+        Button {
+            triggerImpactHaptic(.light)
+            guard !tradingCoordinator.isRunning else { return }
+            chordScoreMode = (chordScoreMode == .chordChart) ? .notation : .chordChart
+        } label: {
+            Image(systemName: chordScoreMode == .chordChart ? "music.note" : "square.grid.3x2")
+                .font(.system(size: 18))
+                .foregroundColor(.gray)
+                .frame(width: 30, height: 30)
+                .background(.ultraThinMaterial)
+                .clipShape(Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(tradingCoordinator.isRunning)
+        .accessibilityLabel(chordScoreMode == .chordChart ? "Show notation" : "Show chord chart")
+        .help(chordScoreMode == .chordChart ? "Show notation" : "Show chord chart")
+        .padding(.top, 8)
+        .padding(.leading, 12)
+    }
+
     @ViewBuilder
     private var mainContent: some View {
         ZStack(alignment: .leading) {
@@ -4297,7 +4350,11 @@ struct PadRootView: View {
                 VStack(spacing: 0) {
                     // 乐谱展示区（🌟 移除外层 SwiftUI ScrollView，让 WebView 接管全面积原生滚动，打通高精度自适应视口）
                     ZStack {
-                        if displayedMeasures.isEmpty {
+                        // [C1 和弦谱] 优先展示静态和弦谱；其余分支与原五线谱/空态完全一致。
+                        if chordScoreMode == .chordChart, let chart = chordChartSong {
+                            ChordChartView(song: chart)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if displayedMeasures.isEmpty {
                             Color.clear
                         } else {
                             sheetMusicView
@@ -4388,7 +4445,9 @@ struct PadRootView: View {
                                             }
                                         }
                                         .padding(.top, 8)
-                                        .padding(.leading, 12)
+                                        // [C1 和弦谱] leading 12 -> 64：为常驻谱式切换键（12+44+8）让位；
+                                        // # 菜单与 pencil 的显示条件、动作、44pt 热区均未改变。
+                                        .padding(.leading, 64)
                                     }
                                 }
                                 .overlay(alignment: .topTrailing) {
@@ -4446,6 +4505,11 @@ struct PadRootView: View {
                                 .padding(28)
                                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
                         }
+                    }
+                    // [C1 和弦谱] 常驻左上角谱式切换键（空谱/内置曲/chord 模式均可见）；
+                    // 不随 sheetMusicView 分支销毁，切换只换视图，不调用 stop()、不改播放状态。
+                    .overlay(alignment: .topLeading) {
+                        chordModeToggleButton
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.horizontal, contentHorizontalMargin)
