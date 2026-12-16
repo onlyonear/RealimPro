@@ -3258,6 +3258,8 @@ struct PadRootView: View {
             metronome.stop()
             // [C1 和弦谱] 切歌不记忆谱式，回五线谱。
             chordScoreMode = .notation
+            // [C1b-r1] 切歌一律关闭 Roadmap 分析，默认干净谱面（转调不改 selectedSong，不会走到这里）。
+            showAnalysis = false
             if let song = newSong {
                 // [For Soloist 方案甲] 资源联动：仅在该歌单内临时切到对应大师，离开恢复用户原值
                 if let targetResource = forSoloistLibrary?.resource(for: song) {
@@ -4318,6 +4320,24 @@ struct PadRootView: View {
         )
     }
 
+    // [C1b 和弦谱 Roadmap] 复用五线谱同一套 currentAnalysis/currentKeySections；
+    // 内置曲或关闭分析时返回空 overlay。Mapper 内部做数量+身份双门降级，不改分析引擎。
+    private func chordAnalysisResult(for chart: ChordChartSong) -> ChordChartAnalysisMapper.Result {
+        let empty = ChordChartAnalysisMapper.Result(overlays: [:], report: .init())
+        guard showAnalysis, !selectedSongIsFromBuiltin else { return empty }
+        let pickup = SongMeasureMap.leadingPickupCount(selectedSong?.measures ?? [])
+        let timeSig = selectedSong?.timeSignature ?? "4/4"
+        let numerator = timeSig.split(separator: "/").first
+            .flatMap { Int($0) } ?? 4
+        return ChordChartAnalysisMapper.overlays(
+            song: chart,
+            pickupCount: pickup,
+            beatsPerMeasureNumerator: numerator,
+            analysis: currentAnalysis,
+            keySections: currentKeySections
+        )
+    }
+
     // [C1 和弦谱] 左上角谱式切换键；Trading 运行中禁用。与原 #/pencil 同为 30pt 视觉 + 44pt 热区。
     private var chordModeToggleButton: some View {
         Button {
@@ -4341,6 +4361,64 @@ struct PadRootView: View {
         .padding(.top, 8)
         .padding(.leading, 12)
     }
+    // [C1b] 五线谱与和弦谱共用的 # 分析菜单（自 sheetMusicView overlay 原样抽出；动作不变）。
+    private var analysisMenuButton: some View {
+            Menu {
+                Button {
+                    triggerImpactHaptic(.light)
+                    if analysisMode == .chordDegrees && showAnalysis {
+                        showAnalysis = false
+                    } else {
+                        analysisModeRaw = AnalysisDisplayMode.chordDegrees.rawValue
+                        showAnalysis = true
+                    }
+                    soloVersion = UUID()
+                } label: {
+                    Label(analysisMode == .chordDegrees ? "✓ Chord Degrees" : "Chord Degrees",
+                          systemImage: "number")
+                }
+                Button {
+                    triggerImpactHaptic(.light)
+                    if analysisMode == .keySections && showAnalysis {
+                        showAnalysis = false
+                    } else {
+                        analysisModeRaw = AnalysisDisplayMode.keySections.rawValue
+                        showAnalysis = true
+                    }
+                    soloVersion = UUID()
+                } label: {
+                    Label(analysisMode == .keySections ? "✓ Key Sections" : "Key Sections",
+                          systemImage: "rectangle.3.group")
+                }
+                Divider()
+                Button {
+                    triggerImpactHaptic(.light)
+                    showAnalysis = false
+                    soloVersion = UUID()
+                } label: {
+                    Label(NSLocalizedString("隐藏分析", comment: ""),
+                          systemImage: "eye.slash")
+                }
+                Button {
+                    triggerImpactHaptic(.light)
+                    glossaryHighlight = nil
+                    showGlossary = true
+                } label: {
+                    Label("Glossary", systemImage: "questionmark.circle")
+                }
+            } label: {
+                Image(systemName: showAnalysis ? "number.circle.fill" : "number.circle")
+                    .font(.system(size: 18))
+                    .foregroundColor(showAnalysis ? .accentColor : .gray)
+                    .frame(width: 30, height: 30)
+                    .background(.ultraThinMaterial)
+                    .clipShape(Circle())
+                    .frame(width: 44, height: 44)   // 保留 44pt 透明热区，视觉圆保持 30pt
+                    .contentShape(Rectangle())
+            }
+            .help(NSLocalizedString("显示/隐藏级数分析", comment: ""))
+    }
+
 
     @ViewBuilder
     private var mainContent: some View {
@@ -4352,8 +4430,37 @@ struct PadRootView: View {
                     ZStack {
                         // [C1 和弦谱] 优先展示静态和弦谱；其余分支与原五线谱/空态完全一致。
                         if chordScoreMode == .chordChart, let chart = chordChartSong {
-                            ChordChartView(song: chart)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            // [C1b] 级数/Key Sections 叠加；Mapper 内部按小节安全降级。
+                            let analysisResult = chordAnalysisResult(for: chart)
+                            ChordChartView(
+                                song: chart,
+                                overlays: analysisResult.overlays,
+                                showsDegrees: showAnalysis && analysisMode == .chordDegrees,
+                                showsKeySections: showAnalysis && analysisMode == .keySections
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .overlay(alignment: .topLeading) {
+                                // [C1b] 复用五线谱同一个 # 菜单；chord 不依赖生成骨架，
+                                // 门控仅“非内置”。不迁移 Lick pencil（仍只在五线谱 overlay）。
+                                if !selectedSongIsFromBuiltin {
+                                    analysisMenuButton
+                                        .padding(.top, 8)
+                                        .padding(.leading, 64)
+                                }
+                            }
+                            .onAppear {
+                                // [C1b] 真机降级比例取证（外审 P2）：仅 DEBUG、仅进入和弦谱时打印一次。
+                                // 比例口径 = 降级小节数 / 总小节数；KS 整小节降级会比五线谱更保守。
+                                #if DEBUG
+                                let r = analysisResult.report
+                                print("[C1bMapper] active=\(showAnalysis) " +
+                                    "mode=\(analysisModeRaw) measures=\(chart.measures.count) " +
+                                    "degreeMismatch=\(r.totalDegreeMismatch) " +
+                                    "(count=\(r.degreeCountMismatch),identity=\(r.degreeIdentityMismatch)) " +
+                                    "ksMismatch=\(r.totalKSMismatch) " +
+                                    "(count=\(r.ksCountMismatch),identity=\(r.ksIdentityMismatch))")
+                                #endif
+                            }
                         } else if displayedMeasures.isEmpty {
                             Color.clear
                         } else {
@@ -4369,60 +4476,7 @@ struct PadRootView: View {
                                         // 选择逻辑：点未选中的模式 → 切换并显示；点当前已显示的模式 → 关闭；
                                         // 另提供显式「隐藏分析」入口。
                                         HStack(spacing: 8) {
-                                        Menu {
-                                            Button {
-                                                triggerImpactHaptic(.light)
-                                                if analysisMode == .chordDegrees && showAnalysis {
-                                                    showAnalysis = false
-                                                } else {
-                                                    analysisModeRaw = AnalysisDisplayMode.chordDegrees.rawValue
-                                                    showAnalysis = true
-                                                }
-                                                soloVersion = UUID()
-                                            } label: {
-                                                Label(analysisMode == .chordDegrees ? "✓ Chord Degrees" : "Chord Degrees",
-                                                      systemImage: "number")
-                                            }
-                                            Button {
-                                                triggerImpactHaptic(.light)
-                                                if analysisMode == .keySections && showAnalysis {
-                                                    showAnalysis = false
-                                                } else {
-                                                    analysisModeRaw = AnalysisDisplayMode.keySections.rawValue
-                                                    showAnalysis = true
-                                                }
-                                                soloVersion = UUID()
-                                            } label: {
-                                                Label(analysisMode == .keySections ? "✓ Key Sections" : "Key Sections",
-                                                      systemImage: "rectangle.3.group")
-                                            }
-                                            Divider()
-                                            Button {
-                                                triggerImpactHaptic(.light)
-                                                showAnalysis = false
-                                                soloVersion = UUID()
-                                            } label: {
-                                                Label(NSLocalizedString("隐藏分析", comment: ""),
-                                                      systemImage: "eye.slash")
-                                            }
-                                            Button {
-                                                triggerImpactHaptic(.light)
-                                                glossaryHighlight = nil
-                                                showGlossary = true
-                                            } label: {
-                                                Label("Glossary", systemImage: "questionmark.circle")
-                                            }
-                                        } label: {
-                                            Image(systemName: showAnalysis ? "number.circle.fill" : "number.circle")
-                                                .font(.system(size: 18))
-                                                .foregroundColor(showAnalysis ? .accentColor : .gray)
-                                                .frame(width: 30, height: 30)
-                                                .background(.ultraThinMaterial)
-                                                .clipShape(Circle())
-                                                .frame(width: 44, height: 44)   // 保留 44pt 透明热区，视觉圆保持 30pt
-                                                .contentShape(Rectangle())
-                                        }
-                                        .help(NSLocalizedString("显示/隐藏级数分析", comment: ""))
+                                        analysisMenuButton
 
                                             // Lick 回编入口：仅可回编 Lick（带 lickDocumentID）显示；复用既有 editLickSong 链路
                                             if let sel = selectedSong, sel.lickDocumentID != nil {
