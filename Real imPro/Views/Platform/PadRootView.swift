@@ -3766,13 +3766,21 @@ struct PadRootView: View {
                                         metronome.stop()
                                         return
                                     }
-                                    // [MET-1a P1-1] 播放/暂停态不允许进入 free ON，图标靠绑定回弹。
-                                    guard !isPlaying, !isPaused else { return }
                                     let parsed = MetronomeMeter.parseWithInvalidRaw(selectedSong?.timeSignature)
                                     if let invalid = parsed.invalidRaw {
                                         dprint("⚠️ MET 拍号无法识别，回退 4/4: \(invalid)")
                                     }
-                                    metronome.start(bpm: tempo, meter: parsed.meter)
+                                    // [MET-1b-b1] 按 paused 优先的传输相位选择空闲 free 或播放 synced。
+                                    let phase = MetronomeSyncClock.phase(isPlaying: isPlaying, isPaused: isPaused)
+                                    switch phase {
+                                    case .playing:
+                                        metronome.requestSynced(meter: parsed.meter, phase: .playing)
+                                    case .paused:
+                                        // 暂停中点亮：建立相位并 freeze，恢复后续拍。
+                                        metronome.requestSynced(meter: parsed.meter, phase: .paused)
+                                    case .stopped:
+                                        metronome.start(bpm: tempo, meter: parsed.meter)
+                                    }
                                 }
                             )
                         )
@@ -4497,12 +4505,12 @@ struct PadRootView: View {
                 // [PianoRoll M1-r1] 传输态合并裁决：延迟到本轮 isPlaying/isPaused 写入完成后读最终值，
                 // 覆盖手动暂停/恢复/停止、风格暂停分支、重新生成、切链路、系统中断等全部出口；
                 // 恢复瞬间的 (false,false) 中间态不会误清零（resolveTransport 内 paused/playing 优先）。
-                .onChange(of: isPlaying) { playing in
-                    // [MET-1a P1-4] 节拍器先开、再进入播放：立即停 free，避免与伴奏错位并行。
-                    // 播放/暂停中手动开启已在卡片 Binding 处拦截，这里是状态变化兜底。MET-1b 改为切入同步。
-                    if playing { metronome.stop() }
+                .onChange(of: isPlaying) { _ in
+                    // [MET-1b-b1] 节拍器传输裁决与 resolveTransport 一样延迟到本轮
+                    // isPlaying/isPaused 同轮写完后的 deferred Task，避免把暂停中间态误判成曲终。
                     Task { @MainActor in
                         self.pianoRollStore.resolveTransport(playing: self.isPlaying, paused: self.isPaused)
+                        self.metronome.applyTransport(isPlaying: self.isPlaying, isPaused: self.isPaused)
                         // [M2-b] Keys 不保留冻结长音：暂停或最终非播放即清；恢复瞬态多清一次幂等无害
                         //（暂停时真实止音已发生）。需保护播放头不被误归零的是 Roll，由 resolveTransport 负责。
                         if self.isPaused || !self.isPlaying { self.liveKeyStore.reset() }
@@ -4511,6 +4519,7 @@ struct PadRootView: View {
                 .onChange(of: isPaused) { _ in
                     Task { @MainActor in
                         self.pianoRollStore.resolveTransport(playing: self.isPlaying, paused: self.isPaused)
+                        self.metronome.applyTransport(isPlaying: self.isPlaying, isPaused: self.isPaused)
                         // [M2-b] Keys 不保留冻结长音：暂停或最终非播放即清；恢复瞬态多清一次幂等无害
                         //（暂停时真实止音已发生）。需保护播放头不被误归零的是 Roll，由 resolveTransport 负责。
                         if self.isPaused || !self.isPlaying { self.liveKeyStore.reset() }

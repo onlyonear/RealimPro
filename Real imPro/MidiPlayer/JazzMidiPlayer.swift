@@ -53,6 +53,9 @@ class JazzMidiPlayer {
     private var tempoAnchorEffectiveNs: UInt64 = 0
     private var tempoAnchorSlot: Double = 0.0
     private var _currentBPM: Double = 120.0
+    /// MET-1b：播放会话代际。仅在成功建立会话（configurePlaybackClock）时锁内递增；
+    /// stop() 清零锚点、setTempo() 变速结算都不递增。节拍器据此识别过期 timer 与新播放。
+    private var playbackSessionID: UInt64 = 0
 
     var onNotePlay: ((String) -> Void)?
 
@@ -462,10 +465,52 @@ class JazzMidiPlayer {
     func currentPlaybackSlot() -> Double {
         timeLock.lock()
         defer { timeLock.unlock() }
+        return lockedCurrentSlot(now: DispatchTime.now().uptimeNanoseconds)
+    }
 
+    /// MET-1b：节拍器同步用的播放时钟原子快照。slot/sessionID/paused/hasAnchor
+    /// 在同一把 timeLock 内一致读出，避免轮询时分别读取产生跨状态拼接。
+    struct PlaybackClockSnapshot: Equatable {
+        let slot: Double
+        let sessionID: UInt64
+        let paused: Bool
+        let hasAnchor: Bool
+    }
+
+    func playbackClockSnapshot() -> PlaybackClockSnapshot {
+        timeLock.lock()
+        defer { timeLock.unlock() }
+        let now = DispatchTime.now().uptimeNanoseconds
+        return PlaybackClockSnapshot(
+            slot: lockedCurrentSlot(now: now),
+            sessionID: playbackSessionID,
+            paused: _isPaused,
+            hasAnchor: tempoAnchorEffectiveNs != 0
+        )
+    }
+
+    /// MET-1b：统一的播放时钟锚点/BPM/会话建立入口。
+    /// 仅在 `stop()` 与空数组守卫通过、真正开始一次播放时调用；会话 ID 在此递增。
+    /// - Note: `setTempo()` 的锚点结算是变速、`stop()` 是结束，均不得调用本方法。
+    private func configurePlaybackClock(bpm: Double, externalAnchorNs: UInt64?) {
+        timeLock.lock()
+        _isPaused = false
+        _totalPausedTime = 0
+        pauseStartTime = 0
+        // [M2-3] 外部锚点非 nil（Trading 会话传入）时与 TradingClock 共享同一主机时刻；
+        // nil（普通 Pad/Lick 路径）时与历史行为一致。
+        tempoAnchorEffectiveNs = externalAnchorNs ?? DispatchTime.now().uptimeNanoseconds
+        tempoAnchorSlot = 0.0
+        _currentBPM = max(40, min(300, bpm))
+        playbackSessionID &+= 1
+        timeLock.unlock()
+    }
+
+    /// 调用方必须已持有 `timeLock`。由 currentPlaybackSlot/playbackClockSnapshot 共用，
+    /// 逐字保留暂停累计、UInt64 先比较再相减与最低 BPM 钳制逻辑。
+    private func lockedCurrentSlot(now: UInt64) -> Double {
         guard tempoAnchorEffectiveNs != 0 else { return 0 }
 
-        let now = DispatchTime.now().uptimeNanoseconds
         var paused = _totalPausedTime
         if _isPaused {
             paused += (now - pauseStartTime)
@@ -581,15 +626,11 @@ class JazzMidiPlayer {
         stop()
         guard !solo.isEmpty else { return }
         startVibrato()
-        
-        timeLock.lock()
-        _isPaused = false; _totalPausedTime = 0; pauseStartTime = 0
+
         // [M2-3] 外部锚点非 nil（Trading 会话传入）时，播放时钟与 TradingClock 共享同一主机时刻；
         //       nil（所有现有调用）时与改前逐字等价。两时钟同源已由 spike 实测（evidence_M2-3/spike_clock_domain.swift）。
-        tempoAnchorEffectiveNs = externalAnchorNs ?? DispatchTime.now().uptimeNanoseconds
-        tempoAnchorSlot = 0.0
-        _currentBPM = max(40, min(300, bpm))
-        timeLock.unlock()
+        // MET-1b：锚点/BPM/会话 ID 统一在 configure 锁内设置（仅新建会话递增 sessionID）。
+        configurePlaybackClock(bpm: bpm, externalAnchorNs: externalAnchorNs)
         
         let startIndex = max(0, min(startMeasure, solo.count - 1))
         let remainingMeasures = solo.count - startIndex
@@ -966,12 +1007,8 @@ class JazzMidiPlayer {
         guard !solo.isEmpty else { return }
         startVibrato()
 
-        timeLock.lock()
-        _isPaused = false; _totalPausedTime = 0; pauseStartTime = 0
-        tempoAnchorEffectiveNs = DispatchTime.now().uptimeNanoseconds
-        tempoAnchorSlot = 0.0
-        _currentBPM = max(40, min(300, bpm))
-        timeLock.unlock()
+        // MET-1b：该死代码入口若未来启用，同样按新建会话处理（sessionID 递增）。
+        configurePlaybackClock(bpm: bpm, externalAnchorNs: nil)
 
         let startIndex = max(0, min(startMeasure, solo.count - 1))
         let remainingMeasures = solo.count - startIndex
