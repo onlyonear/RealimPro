@@ -56,6 +56,16 @@ class JazzMidiPlayer {
 
     var onNotePlay: ((String) -> Void)?
 
+    // [PianoRoll M1] 伴奏+和弦段只读快照；仅用于可视化，不参与发声/混音/生成。
+    // 由 Pad 侧唯一赋值并在消失时置 nil；播放器不持有其生命周期语义。
+    var onBackingPrepared: ((PianoRollBackingSnapshot) -> Void)?
+
+    // [M2-b LiveKeys] 仅 UI 镜像，不参与发声/调度/生成。调用点不持有 timeLock；
+    // 接收方须自行切主线程。channel：0=solo，1=钢琴 comp，2=bass；鼓(9)/monitor 不发。
+    var onKeyVisual: ((_ pitch: UInt8, _ channel: UInt8, _ isNoteOn: Bool) -> Void)?
+    // 全键止音复位：channel=nil 三轨全清；channel=0 仅清 solo（切换音色）。
+    var onKeyVisualReset: ((_ channel: UInt8?) -> Void)?
+
     // [专题35] 可注入随机源：生产默认 SystemRNG（听感与历史逐字一致），对拍/耳验可注入 SeededRNG。
     private var rng: SwingRNG = SystemRNG()
 #if DEBUG
@@ -371,6 +381,7 @@ class JazzMidiPlayer {
             sampler.stopNote(midi, onChannel: 0); pianoSampler.stopNote(midi, onChannel: 0)
             bassSampler.stopNote(midi, onChannel: 0); drumSampler.stopNote(midi, onChannel: 0)
         }
+        onKeyVisualReset?(nil)   // [M2-b] 暂停即清灯（恢复后不补冻结长音，由真实 note-on 重亮）
         stopVibrato()
     }
     func resume() {
@@ -393,6 +404,7 @@ class JazzMidiPlayer {
             sampler.stopNote(midi, onChannel: 0); pianoSampler.stopNote(midi, onChannel: 0)
             bassSampler.stopNote(midi, onChannel: 0); drumSampler.stopNote(midi, onChannel: 0)
         }
+        onKeyVisualReset?(nil)   // [M2-b] 停止/切歌/跳转清灯
     }
 
     // MARK: - 🎵 萨克斯颤音
@@ -441,6 +453,33 @@ class JazzMidiPlayer {
             if targetNs <= now { break }
             try await Task.sleep(nanoseconds: min(targetNs - now, 15_000_000))
         }
+    }
+
+    // MARK: - [PianoRoll M1] 只读播放位置（UI 轮询，不参与调度）
+    /// 返回相对本次播放起点的线性 slot（1 拍 = 120 slots）。
+    /// 锁内只读；不推进 tempoAnchorSlot/锚点；不调用任何外部闭包。
+    /// 暂停时有效墙钟不增长，返回冻结锚点 slot；未播放（锚点 0）返回 0。
+    func currentPlaybackSlot() -> Double {
+        timeLock.lock()
+        defer { timeLock.unlock() }
+
+        guard tempoAnchorEffectiveNs != 0 else { return 0 }
+
+        let now = DispatchTime.now().uptimeNanoseconds
+        var paused = _totalPausedTime
+        if _isPaused {
+            paused += (now - pauseStartTime)
+        }
+        // 两个 UInt64 必须先比较再相减，禁止 max(0, a-b)（减法在 max 前已 trap）。
+        let effectiveNow: UInt64 = now > paused ? now - paused : 0
+
+        guard effectiveNow > tempoAnchorEffectiveNs else {
+            return tempoAnchorSlot
+        }
+
+        let elapsedNs = effectiveNow - tempoAnchorEffectiveNs
+        let slotNs = (60.0 / max(40.0, _currentBPM)) / 120.0 * 1_000_000_000.0
+        return tempoAnchorSlot + Double(elapsedNs) / slotNs
     }
 
     private func convertPitchToMidi(pitch: String) -> UInt8 {
@@ -525,6 +564,15 @@ class JazzMidiPlayer {
     //        改之仅为闭环，避免日后有调用省略 style 时误入已下架的手写 basicSwing）。旧默认值封存：style: String = "swing"
     func playWithAccompaniment(solo: [GeneratedMeasure], bpm: Double = 130.0, style: String = "sty:swing", startMeasure: Int = 0,
                                externalAnchorNs: UInt64? = nil) {
+        // [PianoRoll M1] 原 5 参入口：满足 LickPlaybackTransport 协议，并兼容 iPhone/其他既有调用；无卷帘 token。
+        playWithAccompaniment(solo: solo, bpm: bpm, style: style, startMeasure: startMeasure,
+                              externalAnchorNs: externalAnchorNs, mirrorToken: nil)
+    }
+
+    // [PianoRoll M1] Pad 三活入口使用的全参实现（mirrorToken 不设默认值，避免与 5 参重载歧义）。
+    func playWithAccompaniment(solo: [GeneratedMeasure], bpm: Double = 130.0, style: String = "sty:swing", startMeasure: Int = 0,
+                               externalAnchorNs: UInt64? = nil,
+                               mirrorToken: UUID?) {   // 仅用于卷帘快照配对，不影响播放
         #if DEBUG
         dprint("🚀 playWithAccompaniment style=「\(style)」 BPM: \(bpm) startMeasure=\(startMeasure)")
         #endif
@@ -558,6 +606,22 @@ class JazzMidiPlayer {
         // [P3-c] 按风格来源（手写 / .sty）设定伴奏三轨内容增益并立即落到节点
         // （修 masterGain dB 误用 + .sty 与手写响度拉平 + Java 主次摆位）。
         configureAccompanimentMix(style: style, track: backingTrack, measureCount: remainingMeasures)
+
+        // [PianoRoll M1] 只读镜像上报：backing + 和弦段 + 时间轴参数。
+        // 放在混音配置之后、播放 Task 之前；闭包内只做值拷贝与主线程转发，禁止重计算/回写。
+        // token 由 Pad 三入口生成并透传；默认 nil 仅兼容其他（iPhone/死入口）调用，Pad Store 忽略 nil 配对。
+        let rollSnapshot = PianoRollBackingSnapshot(
+            bass: backingTrack.bassNotes,
+            piano: backingTrack.pianoNotes,
+            segments: chordSegments,
+            startIndex: startIndex,
+            slotsPerMeasure: spm,
+            bpm: max(40, min(300, bpm)),
+            compSwing: swing.comp,
+            melodySwing: swing.melody,
+            token: mirrorToken
+        )
+        onBackingPrepared?(rollSnapshot)
         
         playTask = Task {
             async let playBass:  () = playCompanionTrack(backingTrack.bassNotes,  trackName: "🎸 贝斯", compSwing: swing.comp)
@@ -592,8 +656,17 @@ class JazzMidiPlayer {
                 let jitter = trackName == "🎹 钢琴" ? rng.int(in: -3...3) : rng.int(in: -2...2)
                 let vel = UInt8(max(0, min(127, Int(event.volume) + jitter)))
                 sampler.startNote(event.pitch, withVelocity: vel, onChannel: event.channel)
+                // [M2-b] 仅钢琴 comp(1)/bass(2) 上灯；鼓 ch9 与其它通道不进键盘。
+                if event.channel == 1 || event.channel == 2 {
+                    onKeyVisual?(event.pitch, event.channel, true)
+                }
             }
-            else { sampler.stopNote(event.pitch, onChannel: event.channel) }
+            else {
+                sampler.stopNote(event.pitch, onChannel: event.channel)
+                if event.channel == 1 || event.channel == 2 {
+                    onKeyVisual?(event.pitch, event.channel, false)
+                }
+            }
         }
     }
     private func playSoloTrackAsync(solo: [GeneratedMeasure], startMeasure: Int) async {
@@ -658,9 +731,16 @@ class JazzMidiPlayer {
                     let midiNumber = convertPitchToMidi(pitch: note.pitch)
                     // 坏连音线兜底：连音只能延续到紧邻的同音高事件；若遇到的是别的音，先收掉残留持音，避免长鸣
                     let staleHeld = heldTieNotes.filter { $0 != midiNumber }
-                    for h in staleHeld { sampler.stopNote(h, onChannel: 0) }
+                    for h in staleHeld {
+                        sampler.stopNote(h, onChannel: 0)
+                        onKeyVisual?(h, 0, false)   // [M2-b] stale tie off
+                    }
                     heldTieNotes.subtract(staleHeld)
-                    if !note.isTieEnd { let j = rng.int(in: -3...3); sampler.startNote(midiNumber, withVelocity: UInt8(max(0, min(127, Int(velocity) + j))), onChannel: 0) }
+                    if !note.isTieEnd {
+                        let j = rng.int(in: -3...3)
+                        sampler.startNote(midiNumber, withVelocity: UInt8(max(0, min(127, Int(velocity) + j))), onChannel: 0)
+                        onKeyVisual?(midiNumber, 0, true)   // [M2-b] solo on
+                    }
                     
                     if note.isTieStart {
                         heldTieNotes.insert(midiNumber)
@@ -672,12 +752,16 @@ class JazzMidiPlayer {
                         let sustainEndSlot = (physicalStartBeat + playDuration * sustainRatio) * 120.0
                         do { try await safeSleep(to: sustainEndSlot) } catch { return }
                         sampler.stopNote(midiNumber, onChannel: 0)
+                        onKeyVisual?(midiNumber, 0, false)   // [M2-b] solo off
                         let releaseEndSlot = (physicalStartBeat + playDuration) * 120.0
                         do { try await safeSleep(to: releaseEndSlot) } catch { return }
                     }
                 } else {
                     // 休止符意味着未闭合的连音被打断：强制收掉残留持音
-                    for h in heldTieNotes { sampler.stopNote(h, onChannel: 0) }
+                    for h in heldTieNotes {
+                        sampler.stopNote(h, onChannel: 0)
+                        onKeyVisual?(h, 0, false)   // [M2-b] rest-break tie off
+                    }
                     heldTieNotes.removeAll()
                     let endSlot = (physicalStartBeat + mathDuration) * 120.0
                     do { try await safeSleep(to: endSlot) } catch { return }
@@ -687,7 +771,10 @@ class JazzMidiPlayer {
             cumulativeBeat += currentBeatPosition
         }
         // 曲末兜底：收掉所有未闭合的连音持音，防止自然结束后仍长鸣
-        for h in heldTieNotes { sampler.stopNote(h, onChannel: 0) }
+        for h in heldTieNotes {
+            sampler.stopNote(h, onChannel: 0)
+            onKeyVisual?(h, 0, false)   // [M2-b] end tie off
+        }
         heldTieNotes.removeAll()
         if !Task.isCancelled { DispatchQueue.main.async { self.onNotePlay?("") } }
     }
@@ -796,8 +883,10 @@ class JazzMidiPlayer {
                         for grace in graces {
                             let gp = convertPitchToMidi(pitch: grace.pitch)
                             sampler.startNote(gp, withVelocity: 50, onChannel: 0)
+                            onKeyVisual?(gp, 0, true)    // [M2-b] grace on
                             do { try await safeSleep(to: (gCursor + graceEach * 0.8) * 120.0) } catch { return }
                             sampler.stopNote(gp, onChannel: 0)
+                            onKeyVisual?(gp, 0, false)   // [M2-b] grace off
                             gCursor += graceEach   // 余下 20% 作为倚音之间的小间隔
                             do { try await safeSleep(to: gCursor * 120.0) } catch { return }
                         }
@@ -816,9 +905,16 @@ class JazzMidiPlayer {
                     let midiNumber = convertPitchToMidi(pitch: note.pitch)
                     // 坏连音线兜底：连音只能延续到紧邻的同音高事件；若遇到的是别的音，先收掉残留持音，避免长鸣
                     let staleHeld = heldTieNotes.filter { $0 != midiNumber }
-                    for h in staleHeld { sampler.stopNote(h, onChannel: 0) }
+                    for h in staleHeld {
+                        sampler.stopNote(h, onChannel: 0)
+                        onKeyVisual?(h, 0, false)   // [M2-b] stale tie off
+                    }
                     heldTieNotes.subtract(staleHeld)
-                    if !note.isTieEnd { let j = rng.int(in: -3...3); sampler.startNote(midiNumber, withVelocity: UInt8(max(0, min(127, Int(velocity) + j))), onChannel: 0) }
+                    if !note.isTieEnd {
+                        let j = rng.int(in: -3...3)
+                        sampler.startNote(midiNumber, withVelocity: UInt8(max(0, min(127, Int(velocity) + j))), onChannel: 0)
+                        onKeyVisual?(midiNumber, 0, true)   // [M2-b] solo on
+                    }
 
                     if note.isTieStart {
                         heldTieNotes.insert(midiNumber)
@@ -832,12 +928,16 @@ class JazzMidiPlayer {
                         let sustainEndSlot = (mainStartBeat + playDuration * sustainRatio) * 120.0
                         do { try await safeSleep(to: sustainEndSlot) } catch { return }
                         sampler.stopNote(midiNumber, onChannel: 0)
+                        onKeyVisual?(midiNumber, 0, false)   // [M2-b] solo off
                         let releaseEndSlot = (mainStartBeat + playDuration) * 120.0
                         do { try await safeSleep(to: releaseEndSlot) } catch { return }
                     }
                 } else {
                     // 休止符意味着未闭合的连音被打断：强制收掉残留持音
-                    for h in heldTieNotes { sampler.stopNote(h, onChannel: 0) }
+                    for h in heldTieNotes {
+                        sampler.stopNote(h, onChannel: 0)
+                        onKeyVisual?(h, 0, false)   // [M2-b] rest-break tie off
+                    }
                     heldTieNotes.removeAll()
                     let endSlot = (mainStartBeat + mathDuration) * 120.0
                     do { try await safeSleep(to: endSlot) } catch { return }
@@ -847,7 +947,10 @@ class JazzMidiPlayer {
             cumulativeBeat += currentBeatPosition
         }
         // 曲末兜底：收掉所有未闭合的连音持音，防止自然结束后仍长鸣
-        for h in heldTieNotes { sampler.stopNote(h, onChannel: 0) }
+        for h in heldTieNotes {
+            sampler.stopNote(h, onChannel: 0)
+            onKeyVisual?(h, 0, false)   // [M2-b] end tie off
+        }
         heldTieNotes.removeAll()
         // [M2-8e] 只有真的调度过音才发结束 ""；空骨架（Trading 伴奏启动）不发，避免误触发结束。
         if didSchedule && !Task.isCancelled { DispatchQueue.main.async { self.onNotePlay?("") } }
@@ -939,6 +1042,7 @@ class JazzMidiPlayer {
         // 2) 主 sampler：先停残留再 load 新。
         do {
             for midi: UInt8 in 0...127 { sampler.stopNote(midi, onChannel: 0) }
+            onKeyVisualReset?(0)   // [M2-b] 仅清 SOLO；piano/bass 仍在响，不误清
             try sampler.loadSoundBankInstrument(at: url, program: newP, bankMSB: newMSB, bankLSB: newLSB)
         } catch {
             // 主 sampler 失败；若 monitor 已切新，显式补偿 load 回旧。

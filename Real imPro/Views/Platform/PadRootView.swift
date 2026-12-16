@@ -14,6 +14,11 @@ struct PadRootView: View {
     @State private var generatedSolo: [GeneratedMeasure] = []
     // [Repeat] 普通三链路重复播放状态；@State 不持久化，每次重启 App 回归 1X
     @State private var repeatCount: Int = 1
+    // [PianoRoll M1] iPad 卷帘（独立模块；不参与生成/播放决策）
+    @StateObject private var pianoRollStore = PianoRollStore()
+    // [M2-b LiveKeys] 真实 88 键三轨亮灯；页面级常开，切 Keys/Roll 不丢长音计数。
+    @StateObject private var liveKeyStore = LiveKeyStore()
+    @State private var showPianoRoll: Bool = false
     @State private var showRepeatCard = false   // [UI] 顶栏重复次数卡片显隐（原调音台左上角入口已移此）
     @State private var generatedSoloRepeats: [[GeneratedMeasure]] = []
     @State private var playbackMeasures: [GeneratedMeasure] = []
@@ -3015,6 +3020,23 @@ struct PadRootView: View {
                 self.isPlaying = isPlaying
                 self.isPaused = isPaused
             }
+            // [PianoRoll M1] backing 快照：弱持有 store，仅主线程值拷贝入库。
+            JazzMidiPlayer.shared.onBackingPrepared = { [weak pianoRollStore] snapshot in
+                Task { @MainActor in
+                    pianoRollStore?.applyBacking(snapshot)
+                }
+            }
+            // [M2-b LiveKeys] 播放器后台线程回调 → 仅跳主线程入 store；不在音频线程持锁/改 UI。
+            JazzMidiPlayer.shared.onKeyVisual = { [weak liveKeyStore] pitch, channel, isOn in
+                Task { @MainActor in
+                    liveKeyStore?.apply(pitch: pitch, channel: channel, isNoteOn: isOn)
+                }
+            }
+            JazzMidiPlayer.shared.onKeyVisualReset = { [weak liveKeyStore] channel in
+                Task { @MainActor in
+                    liveKeyStore?.reset(channel: channel)
+                }
+            }
             installPracticePlaylistIfNeeded()   // [Practice] 把练习曲集插到 My Songs 之后、Classic 之前
             // [隐藏] For Soloist 歌单本批不暴露；install 方法、BuiltinForSoloistLibrary 与 Soloist 引擎/百科/徽章/门控全部保留备用
             // installForSoloistPlaylistIfNeeded()
@@ -3088,6 +3110,11 @@ struct PadRootView: View {
             // 而 onAppear 不复位转圈，故此处必须显式复位，避免退页再回转圈常驻/生成键永久禁用。
             generationToken = UUID()
             isGenerating = false
+        // [PianoRoll M1] 单例闭包清理，避免离开后旧回调写脏 Store。
+        JazzMidiPlayer.shared.onBackingPrepared = nil
+        // [M2-b LiveKeys] 同步清理键灯闭包。
+        JazzMidiPlayer.shared.onKeyVisual = nil
+        JazzMidiPlayer.shared.onKeyVisualReset = nil
         }
         .onChange(of: selectedSong) { newSong in
             if let song = newSong {
@@ -3149,6 +3176,10 @@ struct PadRootView: View {
                 self.playbackMeasures = []
                 self.currentRepeatIndex = 0
                 self.measuresPerRepeat = 0
+
+                // [PianoRoll M1-r1] 切歌清空旧镜像/播放头；保留卷帘面板打开显示空态，不强制收起。
+                pianoRollStore.reset()
+                liveKeyStore.reset()   // [M2-b] 切歌清灯
 
                 if let builtinMelody = melody(for: song) {
                     // 内置 Classic Jazz：直接铺原曲旋律（自带和弦），选完即可看、即可播放，不走骨架/算法
@@ -3676,6 +3707,12 @@ struct PadRootView: View {
                                 let endingPerRepeat = displayedMeasures.count
                                 let endingSolo: [GeneratedMeasure] = (0..<max(1, repeatCount)).flatMap { _ in displayedMeasures }
                                 JazzMidiPlayer.shared.onNotePlay = { noteId in
+                                // [PianoRoll M1] 必须转发播放器原始 id；不得转发下方 localNoteId 换算结果。
+                                Task { @MainActor in
+                                    self.pianoRollStore.receiveRawNoteID(noteId)
+                                    // [M2-b] 自然曲终确定性清灯（与 receiveRawNoteID 同主线程顺序）。
+                                    if noteId.isEmpty { self.liveKeyStore.reset() }
+                                }
                                     if noteId.isEmpty {
                                         TradingDisplay.shared.clearHighlight()
                                         self.playingNoteId = ""
@@ -3705,11 +3742,16 @@ struct PadRootView: View {
                                         ? self.tradingHighlightToOriginal(localNoteId)
                                         : localNoteId
                                 }
+                                // [PianoRoll M1] 镜像实际送入播放器的整段数组（worker 多遍/复制 N 遍均天然对齐），同 start/token。
+                                let rollToken = UUID()
+                                let rollStart = max(0, min(startMeasureIndex, max(0, endingSolo.count - 1)))
+                                pianoRollStore.configureSolo(solo: endingSolo, startIndex: rollStart, bpm: Double(tempo), token: rollToken)
                                 JazzMidiPlayer.shared.playWithAccompaniment(
                                     solo: endingSolo,
                                     bpm: Double(tempo),
                                     style: selectedStyle.rawValue,
-                                    startMeasure: startMeasureIndex)
+                                    startMeasure: rollStart,
+                                    mirrorToken: rollToken)
                                 taskSourceIsOriginal = showOriginalMelody
                                 isPlaying = true
                                 isPaused = false
@@ -3721,6 +3763,12 @@ struct PadRootView: View {
                             isPlaying = true
                         } else {
                             JazzMidiPlayer.shared.onNotePlay = { noteId in
+                            // [PianoRoll M1] 原始 id 先入库；下方 repeat/H23 的 displayNoteId 换算与卷帘无关。
+                            Task { @MainActor in
+                                self.pianoRollStore.receiveRawNoteID(noteId)
+                                // [M2-b] 自然曲终确定性清灯（与 receiveRawNoteID 同主线程顺序）。
+                                if noteId.isEmpty { self.liveKeyStore.reset() }
+                            }
                                 DispatchQueue.main.async {
                                     if noteId.isEmpty {
                                         self.playingNoteId = ""
@@ -3802,11 +3850,16 @@ struct PadRootView: View {
                             }
                             // [Repeat #128] 按当前 repeatCount 权威构造播放源（1X 原路径 / worker 多遍 / 纯伴奏复制 N 遍）
                             let playSolo = makeRepeatPlayback()
+                            // [PianoRoll M1] 镜像实际送入播放器的整段数组（worker 多遍/复制 N 遍均天然对齐），同 start/token。
+                            let rollToken = UUID()
+                            let rollStart = max(0, min(startMeasureIndex, max(0, playSolo.count - 1)))
+                            pianoRollStore.configureSolo(solo: playSolo, startIndex: rollStart, bpm: Double(tempo), token: rollToken)
                             JazzMidiPlayer.shared.playWithAccompaniment(
                                 solo: playSolo,   // [方案19] 播放跟随当前显示源（原旋律/即兴）
                                 bpm: Double(tempo),
                                 style: selectedStyle.rawValue,
-                                startMeasure: startMeasureIndex
+                                startMeasure: rollStart,
+                                mirrorToken: rollToken
                             )
                             taskSourceIsOriginal = showOriginalMelody
                             isPlaying = true
@@ -3977,6 +4030,10 @@ struct PadRootView: View {
                 if measureIndex != nil {
                     // 每次用户手动点选新位置时，重置并停止旧的播放进度
                     JazzMidiPlayer.shared.stop()
+                    // [PianoRoll M1-r1] 仅在 measureIndex != nil 的真实 stop() 后结束卷帘；
+                    // measureIndex == nil 时既有逻辑不停音频、不解绑播放推进，不得提前冻结。
+                    pianoRollStore.endPlayback(resetHead: true)
+                    liveKeyStore.reset()   // [M2-b] 点谱跳转真实 stop 后清灯
                     self.isPlaying = false
                     self.isPaused = false
                     self.activeMidiNotes = []
@@ -4165,25 +4222,42 @@ struct PadRootView: View {
                     .padding(.horizontal, contentHorizontalMargin)
                     .padding(.top, 12)
 
-                    // 底部：乐队混音总控台
-                    PadMixerView(
-                        saxVolume: $saxVolume, pianoVolume: $pianoVolume,
-                        bassVolume: $bassVolume, drumVolume: $drumVolume,
-                        saxMuted: $saxMuted, pianoMuted: $pianoMuted,
-                        bassMuted: $bassMuted, drumMuted: $drumMuted,
-                        selectedStyle: $selectedStyle,
-                        isExpanded: $showMixer,
-                        enableTransform: $enableTransform,
-                        selectedTransformMusician: $selectedTransformMusician,
-                        guideColorEnabled: $guideColorEnabled,                 // [Guide 双色彩] 加花色彩 ✧
-                        guideLineColorEnabled: $guideLineColorEnabled,         // [Guide 双色彩] 骨架/线条色彩
-                        grammarColorEnabled: $grammarColorEnabled,             // [Grammar Color 圆点 20260925]
-                        lstmColorEnabled: $lstmColorEnabled,                  // [LSTM P2]
-                        // [LSTM P2] 传入当前组（取代布尔 isColorDotEligible）：右栏据此分流色彩键与置灰 TRANSFORM
-                        group: selectedAlgorithmGroup,
-                        isPlaying: isPlaying,
-                        soloInstrument: $soloInstrument,
-                        isSessionRunning: tradingCoordinator.isRunning
+                    // 底部：乐队混音总控台 / [PianoRoll M1] 同尺寸卷帘分页（PadMixerView 零改动）
+                    PianoRollMixerContainer(
+                        isMixerExpanded: $showMixer,
+                        showRoll: $showPianoRoll,
+                        mixer: {
+                            PadMixerView(
+                                saxVolume: $saxVolume, pianoVolume: $pianoVolume,
+                                bassVolume: $bassVolume, drumVolume: $drumVolume,
+                                saxMuted: $saxMuted, pianoMuted: $pianoMuted,
+                                bassMuted: $bassMuted, drumMuted: $drumMuted,
+                                selectedStyle: $selectedStyle,
+                                isExpanded: $showMixer,
+                                enableTransform: $enableTransform,
+                                selectedTransformMusician: $selectedTransformMusician,
+                                guideColorEnabled: $guideColorEnabled,
+                                guideLineColorEnabled: $guideLineColorEnabled,
+                                grammarColorEnabled: $grammarColorEnabled,
+                                lstmColorEnabled: $lstmColorEnabled,
+                                group: selectedAlgorithmGroup,
+                                isPlaying: isPlaying,
+                                soloInstrument: $soloInstrument,
+                                isSessionRunning: tradingCoordinator.isRunning
+                            )
+                        },
+                        roll: {
+                            // [M2-b] 统一可视化入口：KEYS（默认）/ ROLL β 分段切换；容器零改动。
+                            VisualizerSwitcher(
+                                rollStore: pianoRollStore,
+                                keyStore: liveKeyStore,
+                                onClose: {
+                                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                        showPianoRoll = false
+                                    }
+                                }
+                            )
+                        }
                     )
                     .padding(.horizontal, contentHorizontalMargin)
                     .padding(.top, 12)
@@ -4197,6 +4271,25 @@ struct PadRootView: View {
                         #if DEBUG
                         dprint("⚠️ Solo 乐器切换失败: \(error.localizedDescription)")
                         #endif
+                    }
+                }
+                // [PianoRoll M1-r1] 传输态合并裁决：延迟到本轮 isPlaying/isPaused 写入完成后读最终值，
+                // 覆盖手动暂停/恢复/停止、风格暂停分支、重新生成、切链路、系统中断等全部出口；
+                // 恢复瞬间的 (false,false) 中间态不会误清零（resolveTransport 内 paused/playing 优先）。
+                .onChange(of: isPlaying) { _ in
+                    Task { @MainActor in
+                        self.pianoRollStore.resolveTransport(playing: self.isPlaying, paused: self.isPaused)
+                        // [M2-b] Keys 不保留冻结长音：暂停或最终非播放即清；恢复瞬态多清一次幂等无害
+                        //（暂停时真实止音已发生）。需保护播放头不被误归零的是 Roll，由 resolveTransport 负责。
+                        if self.isPaused || !self.isPlaying { self.liveKeyStore.reset() }
+                    }
+                }
+                .onChange(of: isPaused) { _ in
+                    Task { @MainActor in
+                        self.pianoRollStore.resolveTransport(playing: self.isPlaying, paused: self.isPaused)
+                        // [M2-b] Keys 不保留冻结长音：暂停或最终非播放即清；恢复瞬态多清一次幂等无害
+                        //（暂停时真实止音已发生）。需保护播放头不被误归零的是 Roll，由 resolveTransport 负责。
+                        if self.isPaused || !self.isPlaying { self.liveKeyStore.reset() }
                     }
                 }
                 // [MIDI Passthrough] 会话结束兜底：isRunning 变 false（自然结束/手动停止）→ 恢复直通
@@ -4270,11 +4363,16 @@ struct PadRootView: View {
                     } else {
                         // 🌟 如果当前正在热烈播放中，则直接无缝热重载新风格！
                         // 必须使用 tempo，保留用户手动调节的实时速度
+                        // [PianoRoll M1] 镜像实际送入播放器的整段数组（worker 多遍/复制 N 遍均天然对齐），同 start/token。
+                        let rollToken = UUID()
+                        let rollStart = max(0, min(currentMeasure, max(0, displayedMeasures.count - 1)))
+                        pianoRollStore.configureSolo(solo: displayedMeasures, startIndex: rollStart, bpm: Double(tempo), token: rollToken)
                         JazzMidiPlayer.shared.playWithAccompaniment(
                             solo: displayedMeasures,   // [方案19] 热重载播放跟随当前显示源
                             bpm: Double(tempo),
                             style: newStyle.rawValue,
-                            startMeasure: currentMeasure
+                            startMeasure: rollStart,
+                            mirrorToken: rollToken
                         )
                         self.taskSourceIsOriginal = showOriginalMelody   // 防御性记录：热重载新建 playTask，同步其源身份
                         self.isPlaying = true
