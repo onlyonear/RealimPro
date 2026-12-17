@@ -18,6 +18,8 @@ struct PadRootView: View {
     @StateObject private var pianoRollStore = PianoRollStore()
     // [M2-b LiveKeys] 真实 88 键三轨亮灯；页面级常开，切 Keys/Roll 不丢长音计数。
     @StateObject private var liveKeyStore = LiveKeyStore()
+    // [C2a 和弦谱跟随] 播放高亮/自动跟随协调层；仅 chord 谱可见时轮询，不参与播放调度。
+    @StateObject private var chordFollow = ChordChartFollowModel()
     @State private var showPianoRoll: Bool = false
     @State private var showRepeatCard = false   // [UI] 顶栏重复次数卡片显隐（原调音台左上角入口已移此）
     @State private var generatedSoloRepeats: [[GeneratedMeasure]] = []
@@ -3323,6 +3325,8 @@ struct PadRootView: View {
                 // [PianoRoll M1-r1] 切歌清空旧镜像/播放头；保留卷帘面板打开显示空态，不强制收起。
                 pianoRollStore.reset()
                 liveKeyStore.reset()   // [M2-b] 切歌清灯
+                // [C2a] 切歌清空和弦谱跟随 descriptor/高亮/挂起态（轮询随 chord 视图消失停止）。
+                chordFollow.resetForSongChange()
 
                 if let builtinMelody = melody(for: song) {
                     // 内置 Classic Jazz：直接铺原曲旋律（自带和弦），选完即可看、即可播放，不走骨架/算法
@@ -3926,6 +3930,9 @@ struct PadRootView: View {
                                 taskSourceIsOriginal = showOriginalMelody
                                 isPlaying = true
                                 isPaused = false
+                                // [C2a] latch 本次播放 descriptor（实际数组/起点/遍数/session）。
+                                latchChordFollow(start: rollStart, playedCount: endingSolo.count,
+                                                 passes: max(1, repeatCount), source: .generatedEnding)
                             }
                             // displayedMeasures 为空时播放键整体 disabled，无需处理
                         } else if isPaused && canResumeSuspendedTask {
@@ -4035,6 +4042,9 @@ struct PadRootView: View {
                             taskSourceIsOriginal = showOriginalMelody
                             isPlaying = true
                             isPaused = false
+                            // [C2a] 多遍复制后 playSolo.count 大于单遍，门控会保守降级为不跟随。
+                            latchChordFollow(start: rollStart, playedCount: playSolo.count,
+                                             passes: max(1, repeatCount), source: .normalRepeat)
                         }
                     }) {
                         Image(systemName: transportAudible ? "pause.fill" : "play.fill")
@@ -4338,6 +4348,51 @@ struct PadRootView: View {
         )
     }
 
+    // [C2a] 由原始 token/duration 构建播放时间轴；chart 仅用于可见数量与 NC 身份校验。
+    // 转调只改音高、不改空串/NC/数量，故时间轴不含 semitones，转调不重建播放位置。
+    private func chordFollowBuild(for chart: ChordChartSong) -> ChordFollowBuildResult {
+        guard let s = selectedSong else {
+            return .unavailable(.incompleteDurations, "no selected song")
+        }
+        let pickup = SongMeasureMap.leadingPickupCount(s.measures)
+        let counts = chart.measures.map { $0.chords.count }
+        let ncSequences = chart.measures.map { $0.chords.map(\.isNC) }
+        return ChordFollowTimelineBuilder.build(
+            measures: s.measures,
+            durations: s.measureDurations,
+            timeSignature: s.timeSignature,
+            pickupCount: pickup,
+            chartVisibleCounts: counts,
+            chartNCSequences: ncSequences
+        )
+    }
+
+    // [C2a] 三个 live 播放入口统一 latch：调用时 playWithAccompaniment 已同步建立新时钟会话，
+    // 此处读取的 sessionID 即本次播放；start/playedCount/passes 全部使用实际入参，不读会被异步改写的状态。
+    private func latchChordFollow(start: Int,
+                                  playedCount: Int,
+                                  passes: Int,
+                                  source: ChordFollowDescriptor.Source) {
+        guard let s = selectedSong else { return }
+        let barSlots = ChordFollowTimeline.slotsPerMeasure(timeSignature: s.timeSignature) ?? 480
+        let sessionID = JazzMidiPlayer.shared.playbackClockSnapshot().sessionID
+        chordFollow.latch(ChordFollowDescriptor(
+            songID: s.id,
+            sessionID: sessionID,
+            startMeasure: start,
+            playedMeasureCount: playedCount,
+            chartMeasureCount: s.measures.count,
+            repeatPasses: passes,
+            isTrading: tradingCoordinator.isRunning,
+            barSlots: barSlots,
+            source: source
+        ))
+        chordFollow.setTransport(playing: true, paused: false)
+        // [C2a-r1] 播放发生在 chord 页时幂等兜底启动轮询，覆盖 onAppear/configure 时序边界；
+        // chord 不可见（五线谱播放）时不启动，等切回 chord 的 onAppear 再 start。
+        if chordScoreMode == .chordChart { chordFollow.startPolling() }
+    }
+
     // [C1 和弦谱] 左上角谱式切换键；Trading 运行中禁用。与原 #/pencil 同为 30pt 视觉 + 44pt 热区。
     private var chordModeToggleButton: some View {
         Button {
@@ -4436,7 +4491,13 @@ struct PadRootView: View {
                                 song: chart,
                                 overlays: analysisResult.overlays,
                                 showsDegrees: showAnalysis && analysisMode == .chordDegrees,
-                                showsKeySections: showAnalysis && analysisMode == .keySections
+                                showsKeySections: showAnalysis && analysisMode == .keySections,
+                                highlightMeasureID: chordFollow.highlightMeasureID,
+                                highlightChordIndex: chordFollow.highlightChordIndex,
+                                scrollTargetMeasureID: chordFollow.scrollTargetMeasureID,
+                                scrollToken: chordFollow.scrollToken,
+                                scrollAnimated: chordFollow.scrollAnimated,
+                                onUserBeginScroll: { chordFollow.suspendUserScroll() }
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .overlay(alignment: .topLeading) {
@@ -4449,6 +4510,7 @@ struct PadRootView: View {
                                 }
                             }
                             .onAppear {
+                                chordFollow.startPolling()
                                 // [C1b] 真机降级比例取证（外审 P2）：仅 DEBUG、仅进入和弦谱时打印一次。
                                 // 比例口径 = 降级小节数 / 总小节数；KS 整小节降级会比五线谱更保守。
                                 #if DEBUG
@@ -4460,6 +4522,20 @@ struct PadRootView: View {
                                     "ksMismatch=\(r.totalKSMismatch) " +
                                     "(count=\(r.ksCountMismatch),identity=\(r.ksIdentityMismatch))")
                                 #endif
+                            }
+                            .onDisappear {
+                                // [C2a] 离开和弦谱（切回五线谱/切歌）即停止轮询与自动滚动副作用。
+                                chordFollow.stopPolling()
+                            }
+                            .task(id: selectedSong?.id) {
+                                // [C2a] 配置纯时间轴；转调不改 selectedSong.id，不会重建播放轴。
+                                guard let song = selectedSong else { return }
+                                chordFollow.configure(
+                                    songID: song.id,
+                                    isBuiltin: selectedSongIsFromBuiltin,
+                                    hasMixedTimeSignature: song.hasMixedTimeSignature,
+                                    build: chordFollowBuild(for: chart)
+                                )
                             }
                         } else if displayedMeasures.isEmpty {
                             Color.clear
@@ -4629,6 +4705,8 @@ struct PadRootView: View {
                     Task { @MainActor in
                         self.pianoRollStore.resolveTransport(playing: self.isPlaying, paused: self.isPaused)
                         self.metronome.applyTransport(isPlaying: self.isPlaying, isPaused: self.isPaused)
+                        // [C2a] 同一 deferred 传输裁决驱动和弦谱跟随；false/false 幂等清高亮。
+                        self.chordFollow.setTransport(playing: self.isPlaying, paused: self.isPaused)
                         // [M2-b] Keys 不保留冻结长音：暂停或最终非播放即清；恢复瞬态多清一次幂等无害
                         //（暂停时真实止音已发生）。需保护播放头不被误归零的是 Roll，由 resolveTransport 负责。
                         if self.isPaused || !self.isPlaying { self.liveKeyStore.reset() }
@@ -4638,6 +4716,8 @@ struct PadRootView: View {
                     Task { @MainActor in
                         self.pianoRollStore.resolveTransport(playing: self.isPlaying, paused: self.isPaused)
                         self.metronome.applyTransport(isPlaying: self.isPlaying, isPaused: self.isPaused)
+                        // [C2a] 同一 deferred 传输裁决驱动和弦谱跟随；false/false 幂等清高亮。
+                        self.chordFollow.setTransport(playing: self.isPlaying, paused: self.isPaused)
                         // [M2-b] Keys 不保留冻结长音：暂停或最终非播放即清；恢复瞬态多清一次幂等无害
                         //（暂停时真实止音已发生）。需保护播放头不被误归零的是 Roll，由 resolveTransport 负责。
                         if self.isPaused || !self.isPlaying { self.liveKeyStore.reset() }
@@ -4737,6 +4817,9 @@ struct PadRootView: View {
                         self.taskSourceIsOriginal = showOriginalMelody   // 防御性记录：热重载新建 playTask，同步其源身份
                         self.isPlaying = true
                         self.isPaused = false
+                        // [C2a] 风格热重载是新会话；若从非 0 小节起播，门控按 nonZeroStart 降级。
+                        latchChordFollow(start: rollStart, playedCount: displayedMeasures.count,
+                                         passes: 1, source: .styleReload)
                     }
                 }
             } else {

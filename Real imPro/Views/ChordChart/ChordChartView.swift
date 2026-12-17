@@ -34,6 +34,20 @@ struct ChordChartView: View {
     var showsDegrees: Bool = false
     var showsKeySections: Bool = false
 
+    // C2a 播放跟随（默认 nil/0：不高亮、不自动滚动，Preview 与旧调用零变化）。
+    /// 高亮和弦所在小节 / 该小节可见 chord 下标（可能与滚动小节不同，见 C2a v1.1）。
+    var highlightMeasureID: Int? = nil
+    var highlightChordIndex: Int? = nil
+    /// 自动滚动目标小节与单调 token；View 在 token 变化时 scrollTo。
+    var scrollTargetMeasureID: Int? = nil
+    var scrollToken: Int = 0
+    var scrollAnimated: Bool = true
+    /// 用户手动滚动回调（预留）。
+    /// [C2a-r1] 暂不通过挂 DragGesture 接线：simultaneous DragGesture 会与 ScrollView
+    /// 原生 pan 竞争，导致谱面（尤其横屏可滚动行程较短时）难以上下滑动。手动挂起改由
+    /// 后续“滚动偏移 + 程序滚动时间窗”方案识别；当前版本换小节仍自动居中（规格允许的降级）。
+    var onUserBeginScroll: (() -> Void)? = nil
+
     private var showsAccessory: Bool { showsDegrees || showsKeySections }
     private let accessorySpacing: CGFloat = 2
     private let accessoryHeight: CGFloat = 15
@@ -58,6 +72,7 @@ struct ChordChartView: View {
             if song.measures.isEmpty {
                 emptyState
             } else {
+                ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 10) {
                         header
@@ -95,8 +110,11 @@ struct ChordChartView: View {
                                     sectionRed: sectionRed,
                                     rootSize: rootSize,
                                     qualitySize: qualitySize,
-                                    bassSize: bassSize
+                                    bassSize: bassSize,
+                                    highlightedChordIndex: highlightMeasureID == measure.id
+                                        ? highlightChordIndex : nil
                                 )
+                                .id("chord-measure-\(measure.id)")
                             }
                         }
                     }
@@ -104,7 +122,26 @@ struct ChordChartView: View {
                     // [C1b-r1] 标题与左上悬浮键同一行（按钮中心 y≈30），谱面整体上移。
                     .padding(.top, 8)
                     .padding(.bottom, 28)
+                    // [C2a-r1] 不在内容上挂 DragGesture：会与 ScrollView 原生滚动竞争导致滑不动。
+                    // 手动滚动挂起待偏移检测方案（见 onUserBeginScroll 注释）。
                 }
+                .onChange(of: scrollToken) { _ in
+                    // C2a：仅小节变化产生新 token；同小节和弦变化不滚动。
+                    guard let target = scrollTargetMeasureID else { return }
+                    let anchorID = "chord-measure-\(target)"
+                    if scrollAnimated {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            proxy.scrollTo(anchorID, anchor: .center)
+                        }
+                    } else {
+                        var transaction = Transaction()
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) {
+                            proxy.scrollTo(anchorID, anchor: .center)
+                        }
+                    }
+                }
+                } // ScrollViewReader
             }
         }
         .background(Color.white)
@@ -183,6 +220,8 @@ private struct MeasureCell: View {
     let rootSize: CGFloat
     let qualitySize: CGFloat
     let bassSize: CGFloat
+    /// C2a：本小节当前应高亮的可见 chord 下标；nil 表示本小节无高亮（高亮可能在别的小节）。
+    let highlightedChordIndex: Int?
 
     private var showsAccessory: Bool { showsDegrees || showsKeySections }
 
@@ -219,7 +258,8 @@ private struct MeasureCell: View {
                         trailingPaintInset: trailingPaintInset,
                         columnBleed: columnGap / 2,
                         bleedLeading: bleedLeading,
-                        bleedTrailing: bleedTrailing
+                        bleedTrailing: bleedTrailing,
+                        highlightedIndex: highlightedChordIndex
                     )
                     .zIndex(0)
                 }
@@ -297,6 +337,8 @@ private struct WeightedChordRow: View {
     let columnBleed: CGFloat
     let bleedLeading: Bool
     let bleedTrailing: Bool
+    /// C2a：当前播放高亮的可见 chord 下标。
+    let highlightedIndex: Int?
 
     private let hSpacing: CGFloat = 10
     private let minChordWidth: CGFloat = 40
@@ -327,6 +369,20 @@ private struct WeightedChordRow: View {
                                 .offset(x: frame.x - ext.left, y: 0)
                         }
                     }
+                }
+
+                // C2a 播放高亮：位于分析色带之上、和弦文字之下；不拦截点按。
+                if let hi = highlightedIndex, hi < frames.count {
+                    let frame = frames[hi]
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.13))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(Color.accentColor.opacity(0.55), lineWidth: 2)
+                        )
+                        .frame(width: frame.w + 8, height: contentHeight - 2)
+                        .offset(x: frame.x - 4, y: 1)
+                        .allowsHitTesting(false)
                 }
 
                 HStack(alignment: .top, spacing: hSpacing) {

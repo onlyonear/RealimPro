@@ -1,0 +1,374 @@
+//
+//  ChordFollowTimeline.swift
+//  RealimPro
+//
+//  C2a（iReal 风和弦谱播放跟随）纯 Foundation 层。
+//  - 不 import SwiftUI / Combine / JazzSong，输入全部为标量，可直接与
+//    ChordChartFormatter.swift 一起进 /tmp 离线 harness。
+//  - 时间轴口径逐字对齐 PadRootView 播放骨架：
+//      * 1 四分拍 = 120 slots；barSlots = numerator * (480 / denominator)
+//      * 每个原始 token（含空串、NC）都按 duration 推进累计 onset
+//      * 空串不产生可见和弦；NC 是可见和弦（复用 C1 normalizedNC）
+//      * 弱起前置空小节已按整小节进入播放网格，barStart = measureID * barSlots，
+//        leadingPickupCount 仅用于诊断，不参与偏移
+//  - 跨小节空段时“滚动小节”和“高亮和弦所在小节”分离（C2a v1.1 P1-1）。
+//
+
+import Foundation
+
+// MARK: - 降级原因（整曲 / 整会话级；DEBUG 仅在变化时打印一次）
+
+enum ChordFollowReason: String, Equatable {
+    case builtinLibrary
+    case repeatedPlayback
+    case nonZeroStartMeasure
+    case mixedTimeSignature
+    case variableBarSlots
+    case incompleteDurations
+    case durationOverflow
+    case timelineMismatch
+    case tradingSession
+    case unsupportedSource
+}
+
+// MARK: - 播放会话 descriptor（在真实播放入口 latch，tick 不读可变 UI）
+
+struct ChordFollowDescriptor: Equatable {
+    enum Source: String, Equatable {
+        case generatedEnding   // 生成/ending 拼接播放（Pad ~3920）
+        case normalRepeat      // makeRepeatPlayback 主播放（Pad ~4028）
+        case styleReload       // 播放中换风格热重载（Pad ~4730）
+        case resume            // 恢复播放（当前 resume() 不重建会话，一般沿用旧 descriptor）
+        case other
+    }
+
+    var songID: UUID
+    /// playWithAccompaniment 返回后同步读取的播放时钟 sessionID。
+    var sessionID: UInt64
+    /// 实际传入播放器的 startMeasure（clamp 后的 rollStart）。
+    var startMeasure: Int
+    /// 实际送入播放器的 solo 数组小节数（多遍复制后会大于单遍 chart）。
+    var playedMeasureCount: Int
+    var chartMeasureCount: Int
+    var repeatPasses: Int
+    var isTrading: Bool
+    var barSlots: Int
+    var source: Source
+}
+
+// MARK: - 相位（仅诊断 / harness；不直接驱动高亮 UI）
+
+enum ChordFollowPhase: String, Equatable {
+    case beforeFirstChord
+    case chordSustain
+    case explicitEmptyGap
+    case trailingPadding
+}
+
+// MARK: - 定位结果（滚动身份与高亮身份分离）
+
+struct ChordFollowPosition: Equatable {
+    /// 当前播放 slot 所在小节，只用于自动滚动。
+    var scrollMeasureID: Int
+    /// 最后一个可见和弦 onset 所在小节；全曲开头尚无和弦时为 nil。
+    var highlightMeasureID: Int?
+    /// 该和弦在 highlightMeasureID 对应 chart 小节 chords 内的下标。
+    var highlightVisibleChordIndex: Int?
+    var phase: ChordFollowPhase
+}
+
+// MARK: - 时间轴
+
+struct ChordFollowTimeline: Equatable {
+
+    struct Onset: Equatable {
+        let measureID: Int
+        let visibleIndex: Int
+        let rawIndex: Int
+        let startSlot: Int
+        let isNC: Bool
+    }
+
+    /// 单个原始 token（含空串）的连续区间，用于判定空串相位。
+    struct TokenSpan: Equatable {
+        let measureID: Int
+        let rawIndex: Int
+        let startSlot: Int   // 全局
+        let endSlot: Int     // 全局
+        let isEmpty: Bool
+        let isNC: Bool
+        let visibleIndex: Int?
+    }
+
+    let barSlots: Int
+    let totalSlots: Int
+    let measureCount: Int
+    let pickupCount: Int
+    let onsets: [Onset]
+    let spans: [TokenSpan]
+    /// 每小节按显式 duration 累计出的 slots（可能小于 barSlots，尾部补休止）。
+    let durationSums: [Int]
+
+    /// 由拍号字符串计算每小节 slots；分母必须整除 480，否则 nil。
+    static func slotsPerMeasure(timeSignature: String) -> Int? {
+        let parts = timeSignature.split(separator: "/")
+        guard parts.count == 2,
+              let n = Int(parts[0]), let d = Int(parts[1]),
+              n > 0, d > 0, 480 % d == 0 else { return nil }
+        return n * (480 / d)
+    }
+
+    /// slot -> 谱面位置。slot 越界时安全 clamp，不返回数组外下标。
+    func position(forSlot rawSlot: Double) -> ChordFollowPosition? {
+        guard measureCount > 0, barSlots > 0 else { return nil }
+        let slot = max(0.0, rawSlot.isFinite ? rawSlot : 0.0)
+
+        let m = min(Int(slot / Double(barSlots)), measureCount - 1)
+        let measureStart = m * barSlots
+        let local = slot - Double(measureStart)
+
+        // 最后一个 startSlot <= slot 的可见 onset（二分）。
+        var highlight: Onset?
+        var lo = 0, hi = onsets.count - 1
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            if Double(onsets[mid].startSlot) <= slot {
+                highlight = onsets[mid]
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+
+        let phase: ChordFollowPhase
+        if highlight == nil {
+            phase = .beforeFirstChord
+        } else if let span = spans(inMeasure: m, localSlot: local) {
+            if span.isEmpty {
+                phase = .explicitEmptyGap
+            } else {
+                phase = .chordSustain
+            }
+        } else {
+            // 未命中任何 token 区间：落在小节 duration 不足后由播放器补休止的尾部。
+            let sum = m < durationSums.count ? durationSums[m] : barSlots
+            phase = local >= Double(sum) ? .trailingPadding : .chordSustain
+        }
+
+        return ChordFollowPosition(
+            scrollMeasureID: m,
+            highlightMeasureID: highlight?.measureID,
+            highlightVisibleChordIndex: highlight?.visibleIndex,
+            phase: phase
+        )
+    }
+
+    private func spans(inMeasure measureID: Int, localSlot: Double) -> TokenSpan? {
+        // spans 按小节/原始顺序连续；用局部起点比较。每小节 token 数很少，线性即可。
+        for span in spans where span.measureID == measureID {
+            let localStart = span.startSlot - measureID * barSlots
+            let localEnd = span.endSlot - measureID * barSlots
+            if localSlot >= Double(localStart) && localSlot < Double(localEnd) {
+                return span
+            }
+        }
+        return nil
+    }
+}
+
+// MARK: - 构建结果
+
+enum ChordFollowBuildResult: Equatable {
+    case success(ChordFollowTimeline)
+    case unavailable(ChordFollowReason, String?)
+
+    var timeline: ChordFollowTimeline? {
+        if case .success(let t) = self { return t }
+        return nil
+    }
+    var reason: ChordFollowReason? {
+        if case .unavailable(let r, _) = self { return r }
+        return nil
+    }
+}
+
+enum ChordFollowTimelineBuilder {
+
+    /// - Parameters:
+    ///   - measures: 原始 token（含空串/NC），与 selectedSong.measures 相同。
+    ///   - durations: 与 measures 逐小节、逐 token 对应的四分拍值。
+    ///   - timeSignature: 如 "4/4"、"6/8"。
+    ///   - pickupCount: leadingPickupCount，仅诊断记录，不参与偏移。
+    ///   - chartVisibleCounts: C1 展示模型每小节可见和弦数（过滤空串、保留 NC）。
+    ///   - chartNCSequences: C1 展示模型每小节可见项的 NC 标志序列。
+    static func build(
+        measures: [[String]],
+        durations: [[Double]],
+        timeSignature: String,
+        pickupCount: Int,
+        chartVisibleCounts: [Int]?,
+        chartNCSequences: [[Bool]]?
+    ) -> ChordFollowBuildResult {
+
+        guard let barSlots = ChordFollowTimeline.slotsPerMeasure(timeSignature: timeSignature) else {
+            return .unavailable(.mixedTimeSignature, "bad timeSignature=\(timeSignature)")
+        }
+
+        let measureCount = measures.count
+        guard measureCount > 0 else {
+            return .unavailable(.incompleteDurations, "empty measures")
+        }
+        guard durations.count == measureCount else {
+            return .unavailable(.incompleteDurations,
+                                "duration measure count \(durations.count) != \(measureCount)")
+        }
+
+        var onsets: [ChordFollowTimeline.Onset] = []
+        var spans: [ChordFollowTimeline.TokenSpan] = []
+        var durationSums: [Int] = []
+
+        for m in 0..<measureCount {
+            let row = measures[m]
+            let ds = durations[m]
+            guard ds.count == row.count else {
+                return .unavailable(.incompleteDurations,
+                                    "measure \(m): duration count \(ds.count) != token count \(row.count)")
+            }
+
+            var acc = 0
+            var visibleIndex = 0
+            var ncSequence: [Bool] = []
+
+            for (ci, token) in row.enumerated() {
+                let startLocal = acc
+                let d = ds[ci]
+                guard d.isFinite, d > 0 else {
+                    return .unavailable(.incompleteDurations,
+                                        "measure \(m) token \(ci): bad duration \(d)")
+                }
+                let tokenSlots = Int(d * 120.0)   // 截断，与播放器一致
+                acc += tokenSlots
+
+                let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+                let isEmpty = trimmed.isEmpty
+                let isNC = ChordChartFormatter.isNoChord(token)
+                let globalStart = m * barSlots + startLocal
+                let globalEnd = m * barSlots + acc
+
+                var visibleIdx: Int?
+                if !isEmpty {
+                    visibleIdx = visibleIndex
+                    onsets.append(.init(measureID: m,
+                                        visibleIndex: visibleIndex,
+                                        rawIndex: ci,
+                                        startSlot: globalStart,
+                                        isNC: isNC))
+                    ncSequence.append(isNC)
+                    visibleIndex += 1
+                }
+                spans.append(.init(measureID: m,
+                                   rawIndex: ci,
+                                   startSlot: globalStart,
+                                   endSlot: globalEnd,
+                                   isEmpty: isEmpty,
+                                   isNC: isNC,
+                                   visibleIndex: visibleIdx))
+            }
+
+            // 累计明显超出小节网格：播放器 min(...) 截断会使后续 onset 越界，不猜。
+            let roundingTolerance = max(8, row.count)
+            if acc > barSlots + roundingTolerance {
+                return .unavailable(.durationOverflow,
+                                    "measure \(m): accumulated \(acc) > bar \(barSlots) + \(roundingTolerance)")
+            }
+            durationSums.append(acc)
+
+            if let counts = chartVisibleCounts, m < counts.count, counts[m] != visibleIndex {
+                return .unavailable(.timelineMismatch,
+                                    "measure \(m): visible count timeline=\(visibleIndex) chart=\(counts[m])")
+            }
+            if let ncSeqs = chartNCSequences, m < ncSeqs.count, ncSeqs[m] != ncSequence {
+                return .unavailable(.timelineMismatch,
+                                    "measure \(m): NC sequence mismatch timeline=\(ncSequence) chart=\(ncSeqs[m])")
+            }
+        }
+
+        let timeline = ChordFollowTimeline(
+            barSlots: barSlots,
+            totalSlots: measureCount * barSlots,
+            measureCount: measureCount,
+            pickupCount: pickupCount,
+            onsets: onsets,
+            spans: spans,
+            durationSums: durationSums
+        )
+        return .success(timeline)
+    }
+}
+
+// MARK: - 会话门（纯函数；descriptor latch 后不再受 UI 状态变化影响）
+
+enum ChordFollowGate {
+
+    static func blockReason(
+        isBuiltin: Bool,
+        hasMixedTimeSignature: Bool,
+        build: ChordFollowBuildResult,
+        descriptor: ChordFollowDescriptor?
+    ) -> ChordFollowReason? {
+
+        if isBuiltin { return .builtinLibrary }
+        if hasMixedTimeSignature { return .mixedTimeSignature }
+        if let reason = build.reason { return reason }
+
+        guard let timeline = build.timeline else { return .timelineMismatch }
+        guard let d = descriptor else { return nil }   // 尚无播放会话：静默不跟随
+
+        if d.isTrading { return .tradingSession }
+        if d.startMeasure != 0 { return .nonZeroStartMeasure }
+        if d.repeatPasses > 1 { return .repeatedPlayback }
+        if d.playedMeasureCount != d.chartMeasureCount {
+            return d.playedMeasureCount > d.chartMeasureCount
+                ? .repeatedPlayback
+                : .timelineMismatch
+        }
+        if d.barSlots != timeline.barSlots { return .variableBarSlots }
+        return nil
+    }
+}
+
+// MARK: - 时钟 tick 决策（纯函数，便于 harness 覆盖暂停/停止/旧会话）
+
+enum ChordFollowTickDecision: Equatable {
+    case discardStaleSession
+    case paused
+    case inactive
+    case stopped
+    case follow(ChordFollowPosition)
+}
+
+enum ChordFollowClock {
+
+    /// - Parameters:
+    ///   - boundSessionID: descriptor 绑定的播放会话。
+    ///   - currentSessionID: 时钟快照当前会话。
+    ///   - isPlaying / isPaused: Pad 传输态（最终 false/false = 停止或曲终）。
+    static func decide(
+        slot: Double,
+        hasAnchor: Bool,
+        clockPaused: Bool,
+        boundSessionID: UInt64,
+        currentSessionID: UInt64,
+        isPlaying: Bool,
+        isPaused: Bool,
+        timeline: ChordFollowTimeline
+    ) -> ChordFollowTickDecision {
+
+        if currentSessionID != boundSessionID { return .discardStaleSession }
+        if isPaused || clockPaused { return .paused }
+        if !isPlaying && !isPaused { return .stopped }
+        guard hasAnchor else { return .inactive }
+        guard let position = timeline.position(forSlot: slot) else { return .inactive }
+        return .follow(position)
+    }
+}
