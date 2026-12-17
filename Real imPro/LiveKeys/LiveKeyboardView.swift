@@ -6,17 +6,13 @@ import SwiftUI
 struct LiveKeyboardView: View {
     @ObservedObject var store: LiveKeyStore
 
-    private let startMidi = 21   // A0
-    private let endMidi = 108    // C8
-    private let minWhiteWidth: CGFloat = 13
-
-    private var whiteMidis: [Int] { (startMidi...endMidi).filter(Self.isWhite) }
-    private var blackMidis: [Int] { (startMidi...endMidi).filter { !Self.isWhite($0) } }
+    // [C2c-3b-S1.5a] 音域/黑白序列/白键前缀计数统一来自 LiveKeyboardGeometry；
+    // 随宽度变化的键宽与 x 在 GeometryReader 内按当前尺寸计算（不做全局静态坐标）。
 
     var body: some View {
         GeometryReader { geo in
-            let whiteCount = CGFloat(whiteMidis.count)
-            let contentWidth = max(geo.size.width, whiteCount * minWhiteWidth)
+            let whiteCount = CGFloat(LiveKeyboardGeometry.whiteMidis.count)
+            let contentWidth = max(geo.size.width, whiteCount * CGFloat(LiveKeyboardGeometry.minWhiteWidth))
             let whiteW = contentWidth / whiteCount
             let blackW = whiteW * 0.62
             let blackH = geo.size.height * 0.62
@@ -24,13 +20,14 @@ struct LiveKeyboardView: View {
             ScrollView(.horizontal, showsIndicators: true) {
                 ZStack(alignment: .topLeading) {
                     HStack(spacing: 0) {
-                        ForEach(whiteMidis, id: \.self) { midi in
+                        ForEach(LiveKeyboardGeometry.whiteMidis, id: \.self) { midi in
                             whiteKey(midi, width: whiteW, height: geo.size.height)
                         }
                     }
 
-                    ForEach(blackMidis, id: \.self) { midi in
-                        let before = numberOfWhiteKeys(from: startMidi, to: midi - 1)
+                    ForEach(LiveKeyboardGeometry.blackMidis, id: \.self) { midi in
+                        // 与旧 numberOfWhiteKeys(from:startMidi,to:midi-1) 等价的 O(1) 前缀。
+                        let before = LiveKeyboardGeometry.whitePrefixBefore[midi] ?? 0
                         let x = CGFloat(before) * whiteW - blackW / 2
                         blackKey(midi, width: blackW, height: blackH)
                             .offset(x: x)
@@ -102,14 +99,5 @@ struct LiveKeyboardView: View {
         let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
         let pc = ((midi % 12) + 12) % 12
         return "\(names[pc])\(midi / 12 - 1)"
-    }
-
-    private static func isWhite(_ midi: Int) -> Bool {
-        [0, 2, 4, 5, 7, 9, 11].contains(((midi % 12) + 12) % 12)
-    }
-
-    private func numberOfWhiteKeys(from lo: Int, to hi: Int) -> Int {
-        guard lo <= hi else { return 0 }
-        return (lo...hi).reduce(into: 0) { $0 += Self.isWhite($1) ? 1 : 0 }
     }
 }

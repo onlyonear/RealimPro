@@ -202,6 +202,188 @@ struct ChordTradingFrameCounters: Equatable {
     }
 }
 
+// MARK: - C2c-3b-S1.3 拍点对齐帧诊断（纯 Foundation）
+
+/// 一帧相对拍点的异常分类。仅 DEBUG 观测用，不参与任何定位/动画决策。
+enum ChordTradingBeatEvent: Equatable {
+    /// 本帧跨过整数拍（slot 单位 120/拍）。dtMs/slotDelta 为跨拍帧的步长。
+    case beatCross(beatIndex: Int, dtMs: Double, slotDelta: Double, highlightAgeMs: Double?)
+    /// 异常步进：hitch=帧间隔过长（掉帧后位置一次追上）；rate=帧速率相对自适应基线突跳（时钟/调度异常）。
+    case jump(kind: String,
+              dtMs: Double,
+              slotDelta: Double,
+              rate: Double,
+              expectedRate: Double,
+              phaseToBeatMs: Double?,
+              nearBeat: Bool,
+              highlightAgeMs: Double?)
+}
+
+/// 拍点帧分类器：自适应 slot/ms 速率与拍长，统计异常帧是否集中在拍点/高亮写入附近。
+/// 时间与 slot 均由调用方注入；暂停（slot 不增）与 count-in（负 slot）不判异常。
+struct ChordTradingBeatFrameTracker: Equatable {
+    /// >20ms 视为掉帧（与 S1.0 FrameCounters 同阈值）。
+    static let hitchDtMs: Double = 20
+    /// 速率相对 EMA 偏离超过 ±35% 且帧间隔本身正常时，判为 slot 速率异常。
+    static let rateDeviation: Double = 0.35
+    /// 距最近拍边界 ≤120ms 记为“拍点附近”。
+    static let nearBeatMs: Double = 120
+    /// 高亮写入后 ≤100ms 内的异常帧记为“紧邻高亮”。
+    static let highlightWindowMs: Double = 100
+    /// 小于该 slot 增量视为暂停/静止，不做速率异常判定。
+    static let movingSlotEpsilon: Double = 0.5
+
+    private(set) var lastTimeMs: Double?
+    private(set) var lastSlot: Double?
+    private(set) var lastBeatIndex: Int?
+    private(set) var emaRate: Double?
+    private(set) var beatMsEma: Double?
+    private(set) var lastBeatCrossMs: Double?
+
+    // 1s 窗口计数（flushWindow 读取后清零）。
+    private(set) var beats = 0
+    private(set) var beatMaxDtMs = 0.0
+    private(set) var jumps = 0
+    private(set) var hitchJumps = 0
+    private(set) var rateJumps = 0
+    private(set) var jumpsNearBeat = 0
+    private(set) var jumpsAfterHighlight = 0
+
+    init() {}
+
+    /// - Parameters:
+    ///   - slot: 原始连续 transport slot（调用方同一时钟；可为负=count-in）。
+    ///   - highlightAgeMs: 距最近一次实际高亮写入的毫秒数；nil=本会话尚无写入。
+    mutating func ingest(timeMs: Double,
+                         slot: Double?,
+                         slotsPerBeat: Int,
+                         highlightAgeMs: Double?) -> [ChordTradingBeatEvent] {
+        var events: [ChordTradingBeatEvent] = []
+        defer {
+            lastTimeMs = timeMs
+            if let slot { lastSlot = slot }
+        }
+
+        guard let slot, slot >= 0, slotsPerBeat > 0 else {
+            // count-in/停止：不与上一正 slot 比较，避免恢复时伪造跨拍/跳变。
+            lastSlot = nil
+            lastBeatIndex = nil
+            return events
+        }
+
+        let spb = Double(slotsPerBeat)
+        let beatIndex = Int(floor(slot / spb))
+        var dt: Double = 0
+        var delta: Double = 0
+        if let lt = lastTimeMs, let ls = lastSlot {
+            dt = max(0, timeMs - lt)
+            delta = slot - ls
+        }
+
+        // 速率 EMA：只在正常帧间隔且确实前进时学习，避免暂停/首帧污染基线。
+        let moving = delta > Self.movingSlotEpsilon && dt > 0.5 && dt <= 50
+        let rate = moving ? delta / dt : nil
+        if let r = rate {
+            emaRate = emaRate == nil ? r : (emaRate! * 0.9 + r * 0.1)
+        }
+
+        // 跨拍事件（含一次跨多拍；固定 bpm 下通常只跨 1）。
+        var crossed = false
+        if let lastBeat = lastBeatIndex, beatIndex > lastBeat {
+            crossed = true
+            beats += 1
+            if dt > beatMaxDtMs { beatMaxDtMs = dt }
+            if let prevCross = lastBeatCrossMs {
+                let beatGap = timeMs - prevCross
+                if beatGap >= 100, beatGap <= 2000 {
+                    beatMsEma = beatMsEma == nil ? beatGap : (beatMsEma! * 0.8 + beatGap * 0.2)
+                }
+            }
+            lastBeatCrossMs = timeMs
+            events.append(.beatCross(beatIndex: beatIndex,
+                                     dtMs: dt,
+                                     slotDelta: delta,
+                                     highlightAgeMs: highlightAgeMs))
+        }
+        if lastBeatIndex == nil || beatIndex < (lastBeatIndex ?? beatIndex) {
+            // 首次或折回/seek 导致 beat 回退：只重建基线，不发跨拍。
+            lastBeatCrossMs = timeMs
+        }
+        lastBeatIndex = beatIndex
+
+        // 异常步进：必须在“播放前进”状态，排除暂停 delta≈0 与首帧。
+        if delta > Self.movingSlotEpsilon, dt > 0.5 {
+            let hitch = dt > Self.hitchDtMs
+            var rateAnomaly = false
+            if !hitch, dt <= Self.hitchDtMs, let ema = emaRate, ema > 0.001, let r = rate {
+                let dev = abs(r - ema) / ema
+                rateAnomaly = dev > Self.rateDeviation
+            }
+
+            if hitch || rateAnomaly {
+                jumps += 1
+                if hitch { hitchJumps += 1 }
+                if rateAnomaly { rateJumps += 1 }
+
+                let phaseMs = distanceToBeatMs(slot: slot, slotsPerBeat: spb)
+                let near = phaseMs.map { $0 <= Self.nearBeatMs } ?? false
+                if near { jumpsNearBeat += 1 }
+                if let age = highlightAgeMs, age >= 0, age <= Self.highlightWindowMs {
+                    jumpsAfterHighlight += 1
+                }
+
+                let kind: String
+                if hitch && rateAnomaly { kind = "hitch+rate" }
+                else if hitch { kind = "hitch" }
+                else { kind = "rate" }
+
+                events.append(.jump(kind: kind,
+                                    dtMs: dt,
+                                    slotDelta: delta,
+                                    rate: rate ?? (dt > 0 ? delta / dt : 0),
+                                    expectedRate: emaRate ?? 0,
+                                    phaseToBeatMs: phaseMs,
+                                    nearBeat: near,
+                                    highlightAgeMs: highlightAgeMs))
+            }
+        }
+
+        // crossed 仅用于未来扩展；当前跨拍帧的 hitch 也会被上面独立捕获。
+        _ = crossed
+        return events
+    }
+
+    /// 当前 slot 到最近整数拍边界的时间距离（ms）；速率基线未知时返回 nil。
+    func distanceToBeatMs(slot: Double, slotsPerBeat spb: Double) -> Double? {
+        guard let rate = emaRate, rate > 0.0001 else { return nil }
+        let phase = slot.truncatingRemainder(dividingBy: spb)
+        let distSlots = min(phase, spb - phase)
+        return distSlots / rate
+    }
+
+    /// 取出并清空当前 1s 窗口计数（保留速率/拍长 EMA 与上一帧基线）。
+    mutating func flushWindow() -> String {
+        let line = String(
+            format: "BEATSUM beats=%d beatMaxDt=%.1f | jump=%d(hitch=%d rate=%d) nearBeat=%d afterHL%dms=%d | rate=%.4f slot/ms beatMs=%.0f",
+            beats, beatMaxDtMs,
+            jumps, hitchJumps, rateJumps, jumpsNearBeat,
+            Int(Self.highlightWindowMs), jumpsAfterHighlight,
+            emaRate ?? 0, beatMsEma ?? 0)
+        beats = 0
+        beatMaxDtMs = 0
+        jumps = 0
+        hitchJumps = 0
+        rateJumps = 0
+        jumpsNearBeat = 0
+        jumpsAfterHighlight = 0
+        return line
+    }
+
+    mutating func reset() {
+        self = ChordTradingBeatFrameTracker()
+    }
+}
+
 // MARK: - DEBUG 门面（Release 为空实现）
 
 @MainActor
@@ -213,6 +395,17 @@ enum ChordTradingProbe {
     private static var lastFlushMs: Double?
     private static var timing = ChordTradingTriggerTiming()
     private static var counters = ChordTradingFrameCounters()
+    // [C2c-3b-S1.3] 拍点对齐帧诊断；与 S1.0 计数器独立，避免改动其 SUMMARY 口径。
+    private static var beatTracker = ChordTradingBeatFrameTracker()
+    private static var lastHighlightMs: Double?
+    // [C2c-3b-S1.4] 键灯降载聚合：只计数不逐事件 print，避免探针自身放大主线程负载。
+    private static var keyEventsWindow = 0
+    private static var keySkippedWindow = 0
+    private static var keySkippedTotal = 0
+    private static var keyLastActive = false
+    private static var keyLastGate = true
+    // [C2c-3b-S1.5a] PadRootView body 求值计数（窗口），用于判断键灯是否仍唤醒 Pad 主体。
+    private static var padBodyWindow = 0
     private static let flushIntervalMs: Double = 1000
 
     private static func nowMs() -> Double {
@@ -230,18 +423,30 @@ enum ChordTradingProbe {
         guard force || t - (lastFlushMs ?? t) >= flushIntervalMs else { return }
         let window = t - (lastFlushMs ?? t)
         log("SUMMARY \(counters.summaryLine(windowMs: max(1, window)))")
+        log(beatTracker.flushWindow())
+        log(String(format: "KEYGATE eventsWindow=%d skippedWindow=%d skippedTotal=%d active=%d gate=%d padBody=%d",
+                   keyEventsWindow, keySkippedWindow, keySkippedTotal,
+                   keyLastActive ? 1 : 0, keyLastGate ? 1 : 0, padBodyWindow))
         counters = ChordTradingFrameCounters()
+        keyEventsWindow = 0
+        keySkippedWindow = 0
+        padBodyWindow = 0
         lastFlushMs = t
     }
     #endif
 
     /// TimelineView 每帧（含几何缺失帧）调用。
+    /// - Parameters:
+    ///   - rawSlot: [S1.3] 未经小节取模的连续 transport slot，用于拍点/异常步进诊断；nil=停止。
+    ///   - slotsPerBeat: [S1.3] 每拍 slot（当前 4/4 为 120）。
     static func frame(globalBar: Int?,
                       chartBar: Int?,
                       row: Int?,
                       barFraction: Double,
                       isCountIn: Bool,
-                      hasTargetRect: Bool) {
+                      hasTargetRect: Bool,
+                      rawSlot: Double? = nil,
+                      slotsPerBeat: Int = 120) {
         #if DEBUG
         lock.lock(); defer { lock.unlock() }
         let t = nowMs()
@@ -278,6 +483,26 @@ enum ChordTradingProbe {
             }
         }
 
+        // [C2c-3b-S1.3] 拍点对齐帧诊断：仅输出跨拍与异常步进，正常帧不打印。
+        let hlAge = lastHighlightMs.map { t - $0 }
+        let beatEvents = beatTracker.ingest(timeMs: t,
+                                            slot: rawSlot,
+                                            slotsPerBeat: slotsPerBeat,
+                                            highlightAgeMs: hlAge)
+        for be in beatEvents {
+            switch be {
+            case .beatCross(let beat, let dt, let dSlot, let age):
+                log(String(format: "t=%.0f BEAT #%d dt=%.1f dSlot=%.2f hlAge=%@",
+                           t, beat, dt, dSlot, age.map { String(format: "%.0fms", $0) } ?? "-"))
+            case .jump(let kind, let dt, let dSlot, let rate, let expected, let phaseMs, let near, let age):
+                log(String(format: "t=%.0f JUMP %@ dt=%.1f dSlot=%.2f rate=%.4f exp=%.4f phase=%@ nearBeat=%d hlAge=%@",
+                           t, kind, dt, dSlot, rate, expected,
+                           phaseMs.map { String(format: "%.0fms", $0) } ?? "-",
+                           near ? 1 : 0,
+                           age.map { String(format: "%.0fms", $0) } ?? "-"))
+            }
+        }
+
         flushIfNeeded(t)
         #endif
     }
@@ -290,8 +515,8 @@ enum ChordTradingProbe {
         #endif
     }
 
-    /// scrollToBar 去重/提交/越界结果。
-    static func scroll(bar: Int, row: Int, outcome: String, source: String) {
+    /// scrollToBar 去重/提交/越界结果。detail 携带 S1.1 意图/变体/锚点/时长等离散信息。
+    static func scroll(bar: Int, row: Int, outcome: String, source: String, detail: String = "") {
         #if DEBUG
         lock.lock(); defer { lock.unlock() }
         let mapped: ChordTradingFrameCounters.ScrollOutcome
@@ -301,8 +526,13 @@ enum ChordTradingProbe {
         default: mapped = .dedup
         }
         counters.addScroll(mapped)
-        log(String(format: "t=%.0f SCROLL %@ bar=%d row=%d src=%@",
-                  nowMs(), outcome.uppercased(), bar, row, source))
+        if detail.isEmpty {
+            log(String(format: "t=%.0f SCROLL %@ bar=%d row=%d src=%@",
+                      nowMs(), outcome.uppercased(), bar, row, source))
+        } else {
+            log(String(format: "t=%.0f SCROLL %@ bar=%d row=%d src=%@ %@",
+                      nowMs(), outcome.uppercased(), bar, row, source, detail))
+        }
         #endif
     }
 
@@ -318,6 +548,7 @@ enum ChordTradingProbe {
     static func highlightWrite(measureChanged: Bool, chordChanged: Bool) {
         #if DEBUG
         lock.lock(); defer { lock.unlock() }
+        lastHighlightMs = nowMs()
         counters.addHighlightWrite(measureChanged: measureChanged, chordChanged: chordChanged)
         #endif
     }
@@ -331,14 +562,48 @@ enum ChordTradingProbe {
         #endif
     }
 
+    /// [C2c-3b-S1.4] 每个伴奏键灯事件经门控判定后调用（仅计数，不打印）。
+    /// - Parameters:
+    ///   - skipped: 本次是否因面板不可见且降载开启而被丢弃。
+    ///   - active: 判定时键盘面板是否可见。
+    ///   - gate: DEBUG 降载开关是否开启。
+    static func keyVisualEvaluate(skipped: Bool, active: Bool, gate: Bool) {
+        #if DEBUG
+        lock.lock(); defer { lock.unlock() }
+        keyEventsWindow += 1
+        if skipped {
+            keySkippedWindow += 1
+            keySkippedTotal += 1
+        }
+        keyLastActive = active
+        keyLastGate = gate
+        #endif
+    }
+
+    /// [C2c-3b-S1.5a] PadRootView body 每求值一次调用；仅聚合计数，不打印。
+    static func padBodyEvaluate() {
+        #if DEBUG
+        lock.lock(); defer { lock.unlock() }
+        padBodyWindow += 1
+        #endif
+    }
+
     /// 会话/切歌复位聚合与时序（不强制 flush，避免停止后噪声）。
     static func reset() {
         #if DEBUG
         lock.lock(); defer { lock.unlock() }
         timing.reset()
         counters = ChordTradingFrameCounters()
+        beatTracker.reset()
+        lastHighlightMs = nil
         lastFrameTimeMs = nil
         lastFlushMs = nil
+        keyEventsWindow = 0
+        keySkippedWindow = 0
+        keySkippedTotal = 0
+        keyLastActive = false
+        keyLastGate = true
+        padBodyWindow = 0
         #endif
     }
 }

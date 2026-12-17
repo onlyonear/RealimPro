@@ -17,7 +17,11 @@ struct PadRootView: View {
     // [PianoRoll M1] iPad 卷帘（独立模块；不参与生成/播放决策）
     @StateObject private var pianoRollStore = PianoRollStore()
     // [M2-b LiveKeys] 真实 88 键三轨亮灯；页面级常开，切 Keys/Roll 不丢长音计数。
-    @StateObject private var liveKeyStore = LiveKeyStore()
+    // [C2c-3b-S1.5a] 用“非 ObservableObject”的 box 持有键灯 store：PadRootView 不再以
+    // @StateObject 订阅高频 counts，键灯发布只刷新键盘叶子；事件/onChange 仍用 liveKeyStore。
+    @State private var keyStoreBox = LiveKeyStoreBox()
+    /// 仅在事件闭包、onChange、按钮动作中读取；不要在 body 里读取它的 @Published 字段。
+    private var liveKeyStore: LiveKeyStore { keyStoreBox.store }
     // [C2a 和弦谱跟随] 播放高亮/自动跟随协调层；仅 chord 谱可见时轮询，不参与播放调度。
     @StateObject private var chordFollow = ChordChartFollowModel()
     @State private var showPianoRoll: Bool = false
@@ -1661,6 +1665,7 @@ struct PadRootView: View {
             transformImage: tradingCoordinator.transformMusician,
             imageExists: { UIImage(named: $0) != nil })
         return ChordTradingPlayhead(
+            sessionToken: tradingCoordinator.tradingSessionToken,
             config: config,
             shape: shape,
             isPaused: tradingCoordinator.isPaused,
@@ -2934,6 +2939,9 @@ struct PadRootView: View {
 
     
     var body: some View {
+        // [C2c-3b-S1.5a] DEBUG 聚合 PadRoot body 求值频率（只计数，Release 空实现），
+        // 随 Trading chord marker 的每秒 KEYGATE 行输出 padBody；非该场景无 flush，不保证可见。
+        let _ = ChordTradingProbe.padBodyEvaluate()
         GeometryReader { geometry in
             NavigationStack {
                 VStack(spacing: 0) {
@@ -3253,14 +3261,27 @@ struct PadRootView: View {
                 }
             }
             // [M2-b LiveKeys] 播放器后台线程回调 → 仅跳主线程入 store；不在音频线程持锁/改 UI。
-            JazzMidiPlayer.shared.onKeyVisual = { [weak liveKeyStore] pitch, channel, isOn in
+            // [C2c-3b-S1.5a] box.store 为稳定引用，先取局部常量再 weak 捕获，
+            // 避免对计算属性使用捕获列表的语义歧义。
+            let keyStore = keyStoreBox.store
+            JazzMidiPlayer.shared.onKeyVisual = { [weak keyStore] pitch, channel, isOn in
                 Task { @MainActor in
-                    liveKeyStore?.apply(pitch: pitch, channel: channel, isNoteOn: isOn)
+                    guard let store = keyStore else { return }
+                    #if DEBUG
+                    // [C2c-3b-S1.4] 键盘面板不可见时丢弃伴奏键灯，避免每拍写 @Published
+                    // 驱动 Pad 根视图失效；DEBUG 开关关闭时复现旧行为用于 A/B。Release 不门控。
+                    let gateOn = LiveKeyApplyPolicy.debugGateEnabled
+                    let active = store.visualActive
+                    let allow = LiveKeyApplyPolicy.allows(visualActive: active, gateEnabled: gateOn)
+                    ChordTradingProbe.keyVisualEvaluate(skipped: !allow, active: active, gate: gateOn)
+                    if !allow { return }
+                    #endif
+                    store.apply(pitch: pitch, channel: channel, isNoteOn: isOn)
                 }
             }
-            JazzMidiPlayer.shared.onKeyVisualReset = { [weak liveKeyStore] channel in
+            JazzMidiPlayer.shared.onKeyVisualReset = { [weak keyStore] channel in
                 Task { @MainActor in
-                    liveKeyStore?.reset(channel: channel)
+                    keyStore?.reset(channel: channel)
                 }
             }
             installPracticePlaylistIfNeeded()   // [Practice] 把练习曲集插到 My Songs 之后、Classic 之前

@@ -18,6 +18,10 @@ struct LiveKeysPanel: View {
                 .shadow(color: Color.black.opacity(0.06), radius: 15, x: 0, y: 8)
         )
         .clipped()
+        // [C2c-3b-S1.4] 仅 KEYS 页挂载期间视为可见；切到 ROLL、收起调音台或关闭面板都会
+        // 触发 onDisappear，从而允许 PadRootView 在不可见时跳过键灯写入。
+        .onAppear { store.setVisualActive(true) }
+        .onDisappear { store.setVisualActive(false) }
     }
 
     private var header: some View {

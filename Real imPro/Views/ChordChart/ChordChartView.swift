@@ -55,6 +55,55 @@ struct ChordChartView: View {
     /// 仅 Trading 且形状门通过时，由 cell GeometryReader 上报的小节 frame（grid 坐标空间）。
     @State private var tradingMeasureFrames: [Int: CGRect] = [:]
 
+    // [C2c-3b-S1.1] DEBUG-only 滚动曲线/锚点 A/B 选择；Release 不存储、不读取 c2c3b.spike.*。
+    #if DEBUG
+    @State private var spikeVariantRaw: String =
+        UserDefaults.standard.string(forKey: "c2c3b.spike.variant")
+        ?? ChordTradingScrollVariant.v0EaseInOut032.rawValue
+    @State private var spikeAnchorRaw: String =
+        UserDefaults.standard.string(forKey: "c2c3b.spike.anchor")
+        ?? ChordTradingScrollAnchor.center.rawValue
+    // [C2c-3b-S1.2] 列间隙连续化 DEBUG 开关；首次默认开，便于直接 A/B，可随时关回旧映射。
+    @State private var spikeGapFlow: Bool = {
+        let key = "c2c3b.spike.gapFlow"
+        return UserDefaults.standard.object(forKey: key) == nil
+            ? true : UserDefaults.standard.bool(forKey: key)
+    }()
+    // [C2c-3b-S1.4] 键盘不可见时键灯降载 DEBUG 开关；首次默认开，可关回复现旧行为。
+    @State private var spikeKeyGate: Bool = {
+        let key = "c2c3b.spike.keyGate"
+        return UserDefaults.standard.object(forKey: key) == nil
+            ? true : UserDefaults.standard.bool(forKey: key)
+    }()
+    #endif
+
+    /// 滚动变体：DEBUG 取人工选择（仅切换时写入，不重建策略状态）；Release 固定 v0。
+    private var scrollVariant: ChordTradingScrollVariant {
+        #if DEBUG
+        return ChordTradingScrollVariant(rawValue: spikeVariantRaw) ?? .v0EaseInOut032
+        #else
+        return .v0EaseInOut032
+        #endif
+    }
+
+    private var scrollAnchor: ChordTradingScrollAnchor {
+        #if DEBUG
+        return ChordTradingScrollAnchor(rawValue: spikeAnchorRaw) ?? .center
+        #else
+        return .center
+        #endif
+    }
+
+    /// [C2c-3b-S1.2] 列间隙连续化：DEBUG 取面板开关（切换后下一帧即时生效）；
+    /// Release 在真机验收拍板前固定旧行为（false），不读 c2c3b.spike.gapFlow。
+    private var gapFlowEnabled: Bool {
+        #if DEBUG
+        return spikeGapFlow
+        #else
+        return false
+        #endif
+    }
+
     /// Trading 形状门是否通过（不依赖高频 slot，只在配置/形状变化时计算）。
     private var tradingShapeValid: Bool {
         guard let ph = tradingPlayhead else { return false }
@@ -157,7 +206,11 @@ struct ChordChartView: View {
                                     frames: tradingMeasureFrames,
                                     columns: columns,
                                     measureIDs: song.measures.map(\.id),
-                                    proxy: proxy)
+                                    proxy: proxy,
+                                    variant: scrollVariant,
+                                    anchor: scrollAnchor,
+                                    columnGap: columnGap,
+                                    gapFlowEnabled: gapFlowEnabled)
                             }
                         }
                     }
@@ -192,6 +245,50 @@ struct ChordChartView: View {
             if let ph = tradingPlayhead {
                 ChordTradingHUD(playhead: ph)
             }
+        }
+        .overlay(alignment: .topTrailing) {
+            // [C2c-3b-S1.1] DEBUG-only 换行曲线/锚点 A/B 面板：独立浮层，不在 grid 几何内，
+            // 不改变 cell/coordinateSpace；仅人工切换时写 UserDefaults，下一次换行生效。
+            #if DEBUG
+            if tradingPlayhead != nil {
+                Menu {
+                    Picker("Scroll curve", selection: $spikeVariantRaw) {
+                        ForEach(ChordTradingScrollVariant.allCases, id: \.rawValue) { variant in
+                            Text(variant.debugLabel).tag(variant.rawValue)
+                        }
+                    }
+                    Picker("Anchor", selection: $spikeAnchorRaw) {
+                        ForEach(ChordTradingScrollAnchor.allCases, id: \.rawValue) { anchor in
+                            Text(anchor.debugLabel).tag(anchor.rawValue)
+                        }
+                    }
+                    Toggle("Gap flow (S1.2)", isOn: $spikeGapFlow)
+                    Toggle("Key gate (S1.4)", isOn: $spikeKeyGate)
+                } label: {
+                    Text("C2c3b")
+                        .font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.black.opacity(0.55))
+                        .foregroundColor(.white)
+                        .clipShape(Capsule())
+                }
+                .padding(.top, 6)
+                .padding(.trailing, 8)
+                .onChange(of: spikeVariantRaw) { newValue in
+                    UserDefaults.standard.set(newValue, forKey: "c2c3b.spike.variant")
+                }
+                .onChange(of: spikeAnchorRaw) { newValue in
+                    UserDefaults.standard.set(newValue, forKey: "c2c3b.spike.anchor")
+                }
+                .onChange(of: spikeGapFlow) { newValue in
+                    UserDefaults.standard.set(newValue, forKey: "c2c3b.spike.gapFlow")
+                }
+                .onChange(of: spikeKeyGate) { newValue in
+                    UserDefaults.standard.set(newValue, forKey: "c2c3b.spike.keyGate")
+                }
+            }
+            #endif
         }
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -808,6 +905,9 @@ enum TradingAvatarResolver {
 
 /// Pad 注入 chord 页的走带输入（含高频 slot 拉取闭包；含闭包故不合成 Equatable）。
 struct ChordTradingPlayhead {
+    /// [C2c-3b-S1.1] Coordinator 单调会话 token（每次 start 递增，停止不清零）。
+    /// 仅用于滚动策略在“新会话”显式复位；slot=nil/头像临时消失不得触发复位。
+    let sessionToken: UInt64
     let config: TradingTransportConfiguration
     let shape: ChordTradingShapeInput
     let isPaused: Bool
@@ -878,16 +978,24 @@ private struct ChordTradingMarkerLayer: View {
     let columns: Int
     let measureIDs: [Int]
     let proxy: ScrollViewProxy
+    /// [C2c-3b-S1.1] 当前 A/B 变体与锚点（DEBUG 外部选择传入；Release 固定 v0/center）。
+    let variant: ChordTradingScrollVariant
+    let anchor: ChordTradingScrollAnchor
+    /// [C2c-3b-S1.2] grid 列间距与是否把它连续摊入横向映射（DEBUG 开关；Release 固定 false）。
+    let columnGap: CGFloat
+    let gapFlowEnabled: Bool
 
-    /// 仅在视觉行变化时触发一次 scrollTo（行内移动不滚动）。
-    @State private var lastScrolledRow: Int?
+    /// 换行意图状态机；只在离散 appear/bar/token 事件上 mutating，不随 60Hz 帧写入。
+    @State private var policy = ChordTradingRowScrollPolicy()
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: false)) { _ in
+            // [C2c-3b-S1.3] 同一帧只取一次原始 slot，供定位与拍点诊断共用。
+            let rawSlot = playhead.slotProvider()
             // C2c-3b-S1.0：即使目标几何缺失也上报帧，用于量化“bar 翻转→frame 到达”等待；
             // 仅观测，不改变下方头像定位与滚动行为。
             if let tf = ChordTradingBarMapper.frame(
-                slot: playhead.slotProvider(),
+                slot: rawSlot,
                 config: playhead.config,
                 shape: playhead.shape),
                let bar = tf.chartBar,
@@ -899,10 +1007,22 @@ private struct ChordTradingMarkerLayer: View {
                     row: bar / max(1, columns),
                     barFraction: tf.barFraction,
                     isCountIn: tf.isCountIn,
-                    hasTargetRect: rect != nil)
+                    hasTargetRect: rect != nil,
+                    rawSlot: rawSlot,
+                    slotsPerBeat: 120)
 
                 if let rect {
-                let centerX = rect.minX + CGFloat(tf.barFraction) * rect.width
+                // [C2c-3b-S1.2] 行内仍按 barFraction 线性；右侧为同列下一小节时，
+                // 把 14pt 列间隙摊入本段行程，消除 bar 翻转瞬间的跨隙瞬移；行尾不跨。
+                let crossesGap = ChordTradingTrackGeometry.crossesToNextColumn(
+                    bar: bar, columns: columns, measureCount: measureIDs.count)
+                let centerX = ChordTradingTrackGeometry.markerX(
+                    minX: rect.minX,
+                    width: rect.width,
+                    barFraction: tf.barFraction,
+                    columnGap: columnGap,
+                    crossesGap: crossesGap,
+                    flowGap: gapFlowEnabled)
                 let centerY = rect.minY - ChordTradingLayout.markerSize / 2 - 2
                 let kind = TradingAvatarResolver.markerKind(
                     isUserTurn: tf.isUserTurn, computer: playhead.computerKind)
@@ -911,33 +1031,87 @@ private struct ChordTradingMarkerLayer: View {
                     .position(x: centerX, y: centerY)
                     .allowsHitTesting(false)
                     .onAppear {
+                        // 仅首次/几何到达：策略内部对重复 appear 去重。
                         ChordTradingProbe.triggerSource("appear", bar: bar)
-                        scrollToBar(bar, source: "appear")
+                        perform(
+                            policy.avatarAppear(
+                                globalBar: tf.globalBar,
+                                physicalBar: bar,
+                                columns: columns,
+                                measureCount: measureIDs.count,
+                                roadmapCount: max(1, playhead.config.roadmapCount),
+                                variant: variant,
+                                anchor: anchor),
+                            bar: bar, source: "appear")
                     }
-                    .onChange(of: bar) { newBar in
-                        ChordTradingProbe.triggerSource("barChange", bar: newBar)
-                        scrollToBar(newBar, source: "barChange")
+                    .onChange(of: tf.globalBar) { _ in
+                        // bar/globalBar 翻转离散事件；行内推进与同 row 折回由策略去重。
+                        ChordTradingProbe.triggerSource("barChange", bar: bar)
+                        perform(
+                            policy.barChanged(
+                                globalBar: tf.globalBar,
+                                physicalBar: bar,
+                                columns: columns,
+                                measureCount: measureIDs.count,
+                                roadmapCount: max(1, playhead.config.roadmapCount),
+                                isCountIn: tf.isCountIn,
+                                variant: variant,
+                                anchor: anchor),
+                            bar: bar, source: "barChange")
                     }
+                }
+            }
+        }
+        .onChange(of: playhead.sessionToken) { _ in
+            // [C2c-3b-S1.1 外审 P1] 仅新会话 token 显式复位；slot=nil/终态/onDisappear 不复位、不闪回 0。
+            policy.reset()
+        }
+    }
+
+    /// 执行策略决策；去重/越界只记探针，真正提交时按变体建立动画事务。
+    private func perform(_ decision: ChordTradingScrollDecision, bar: Int, source: String) {
+        let row = ChordTradingRowScrollPolicy.row(forPhysicalBar: bar, columns: columns)
+        switch decision {
+        case .inactive:
+            ChordTradingProbe.scroll(bar: bar, row: row, outcome: "rejected",
+                                     source: source, detail: "reason=inactive")
+            return
+        case .dedupSameRow:
+            ChordTradingProbe.scroll(bar: bar, row: row, outcome: "dedup", source: source)
+            return
+        case .intent(let intent):
+            guard intent.targetBar >= 0, intent.targetBar < measureIDs.count else {
+                ChordTradingProbe.scroll(bar: bar, row: row, outcome: "rejected",
+                                         source: source, detail: "reason=outOfRange")
+                return
+            }
+            let detail = "kind=\(intent.kind.rawValue) variant=\(intent.variant.rawValue) "
+                + "anchor=\(intent.anchor.rawValue) dur=\(String(format: "%.2f", intent.duration))"
+            ChordTradingProbe.scroll(bar: intent.targetBar, row: intent.row,
+                                     outcome: "commit", source: source, detail: detail)
+
+            let targetID = "chord-measure-\(measureIDs[intent.targetBar])"
+            let anchorPoint = UnitPoint(x: 0.5, y: intent.anchor.anchorY)
+            if intent.disablesAnimation {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    proxy.scrollTo(targetID, anchor: anchorPoint)
+                }
+            } else {
+                withAnimation(Self.animation(for: intent.variant)) {
+                    proxy.scrollTo(targetID, anchor: anchorPoint)
                 }
             }
         }
     }
 
-    private func scrollToBar(_ bar: Int, source: String) {
-        let row = bar / max(1, columns)
-        guard row != lastScrolledRow else {
-            ChordTradingProbe.scroll(bar: bar, row: row, outcome: "dedup", source: source)
-            return
-        }
-        lastScrolledRow = row
-        guard bar >= 0, bar < measureIDs.count else {
-            ChordTradingProbe.scroll(bar: bar, row: row, outcome: "rejected", source: source)
-            return
-        }
-        ChordTradingProbe.scroll(bar: bar, row: row, outcome: "commit", source: source)
-        // 首版居中；30–40% 视口锚点与换行手感留 iPad 真机 spike（见 C2c-1 方案 §13.7）。
-        withAnimation(.easeInOut(duration: 0.32)) {
-            proxy.scrollTo("chord-measure-\(measureIDs[bar])", anchor: .center)
+    private static func animation(for variant: ChordTradingScrollVariant) -> Animation {
+        switch variant {
+        case .v0EaseInOut032: return .easeInOut(duration: 0.32)
+        case .v1EaseOut022:   return .easeOut(duration: 0.22)
+        case .v2Linear020:    return .linear(duration: 0.20)
+        case .v3None:         return .easeInOut(duration: 0) // 实际走 disablesAnimation 事务
         }
     }
 }
