@@ -232,6 +232,8 @@ final class ChordChartFollowModel: ObservableObject {
         tradingGateLogged = nil
         // [C2c-3a] 同步清事件预算缓存。
         tradingGate = nil
+        // [C2c-3b-S1.0] 探针时序/聚合计数随切歌复位（DEBUG 门面，Release 为空）。
+        ChordTradingProbe.reset()
         userScrollSuspended = false
         didInitialScroll = false
         highlightMeasureID = nil
@@ -250,6 +252,8 @@ final class ChordChartFollowModel: ObservableObject {
         if highlightMeasureID != nil || highlightChordIndex != nil {
             highlightMeasureID = nil
             highlightChordIndex = nil
+            // C2c-3b-S1.0：仅在确实清空时计数；tradingActive 区分 C2a 生命周期清空。
+            ChordTradingProbe.highlightClear(trading: tradingActive)
         }
     }
 
@@ -355,11 +359,20 @@ final class ChordChartFollowModel: ObservableObject {
         switch decision {
         case .follow(let measureID, let chordIndex):
             // 只写高亮；刻意不触碰 scrollTargetMeasureID/scrollToken（避免与 C2c-1 双滚动源）。
+            var measureChanged = false
+            var chordChanged = false
             if highlightMeasureID != measureID {
                 highlightMeasureID = measureID
+                measureChanged = true
             }
             if highlightChordIndex != chordIndex {
                 highlightChordIndex = chordIndex
+                chordChanged = true
+            }
+            // C2c-3b-S1.0：仅在高亮值实际变化时计数，用于关联行内小节起点刷新。
+            if measureChanged || chordChanged {
+                ChordTradingProbe.highlightWrite(measureChanged: measureChanged,
+                                                 chordChanged: chordChanged)
             }
         case .countIn, .clear:
             clearHighlight()

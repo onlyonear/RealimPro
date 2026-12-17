@@ -146,6 +146,7 @@ struct ChordChartView: View {
                         .coordinateSpace(name: ChordTradingLayout.spaceName)
                         .onPreferenceChange(ChordMeasureFrameKey.self) { frames in
                             // 布局/换行变化才整体写入；slot 帧不经过这里，避免逐帧扩散。
+                            ChordTradingProbe.preference(measureCount: frames.count) // C2c-3b-S1.0 DEBUG 计数
                             tradingMeasureFrames = frames
                         }
                         .overlay {
@@ -883,32 +884,57 @@ private struct ChordTradingMarkerLayer: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: false)) { _ in
-            if let frame = ChordTradingBarMapper.frame(
+            // C2c-3b-S1.0：即使目标几何缺失也上报帧，用于量化“bar 翻转→frame 到达”等待；
+            // 仅观测，不改变下方头像定位与滚动行为。
+            if let tf = ChordTradingBarMapper.frame(
                 slot: playhead.slotProvider(),
                 config: playhead.config,
                 shape: playhead.shape),
-               let bar = frame.chartBar,
-               bar < measureIDs.count,
-               let rect = frames[measureIDs[bar]] {
-                let centerX = rect.minX + CGFloat(frame.barFraction) * rect.width
+               let bar = tf.chartBar,
+               bar < measureIDs.count {
+                let rect = frames[measureIDs[bar]]
+                let _ = ChordTradingProbe.frame(
+                    globalBar: tf.globalBar,
+                    chartBar: bar,
+                    row: bar / max(1, columns),
+                    barFraction: tf.barFraction,
+                    isCountIn: tf.isCountIn,
+                    hasTargetRect: rect != nil)
+
+                if let rect {
+                let centerX = rect.minX + CGFloat(tf.barFraction) * rect.width
                 let centerY = rect.minY - ChordTradingLayout.markerSize / 2 - 2
                 let kind = TradingAvatarResolver.markerKind(
-                    isUserTurn: frame.isUserTurn, computer: playhead.computerKind)
+                    isUserTurn: tf.isUserTurn, computer: playhead.computerKind)
 
                 ChordTradingAvatar(kind: kind)
                     .position(x: centerX, y: centerY)
                     .allowsHitTesting(false)
-                    .onAppear { scrollToBar(bar) }
-                    .onChange(of: bar) { newBar in scrollToBar(newBar) }
+                    .onAppear {
+                        ChordTradingProbe.triggerSource("appear", bar: bar)
+                        scrollToBar(bar, source: "appear")
+                    }
+                    .onChange(of: bar) { newBar in
+                        ChordTradingProbe.triggerSource("barChange", bar: newBar)
+                        scrollToBar(newBar, source: "barChange")
+                    }
+                }
             }
         }
     }
 
-    private func scrollToBar(_ bar: Int) {
+    private func scrollToBar(_ bar: Int, source: String) {
         let row = bar / max(1, columns)
-        guard row != lastScrolledRow else { return }
+        guard row != lastScrolledRow else {
+            ChordTradingProbe.scroll(bar: bar, row: row, outcome: "dedup", source: source)
+            return
+        }
         lastScrolledRow = row
-        guard bar >= 0, bar < measureIDs.count else { return }
+        guard bar >= 0, bar < measureIDs.count else {
+            ChordTradingProbe.scroll(bar: bar, row: row, outcome: "rejected", source: source)
+            return
+        }
+        ChordTradingProbe.scroll(bar: bar, row: row, outcome: "commit", source: source)
         // 首版居中；30–40% 视口锚点与换行手感留 iPad 真机 spike（见 C2c-1 方案 §13.7）。
         withAnimation(.easeInOut(duration: 0.32)) {
             proxy.scrollTo("chord-measure-\(measureIDs[bar])", anchor: .center)
