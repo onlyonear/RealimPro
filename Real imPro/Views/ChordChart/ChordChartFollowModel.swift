@@ -123,6 +123,33 @@ final class ChordChartFollowModel: ObservableObject {
         timer = nil
     }
 
+    // [C2b-r1] 轮询统一裁决：chord 层可见 且 非 Trading 会话才运行。
+    // r1 不做视图保活，chartVisible 只由 chord onAppear/onDisappear 维护；
+    // Trading 中允许切到 chord，onAppear 不得在 tradingActive 时启动 30Hz 轮询。
+    private var chartVisible = false
+    private var tradingActive = false
+
+    func setChartVisible(_ visible: Bool) {
+        chartVisible = visible
+        reevaluatePolling()
+    }
+
+    /// Trading 会话走独立时间轴（count-in/turn/分段播放），C2a 整曲 descriptor 不适用：
+    /// 停掉常规轮询并清残留高亮；结束后按 chord 当前可见性恢复。
+    func setTradingActive(_ active: Bool) {
+        tradingActive = active
+        if active { clearHighlight() }
+        reevaluatePolling()
+    }
+
+    private func reevaluatePolling() {
+        if chartVisible && !tradingActive {
+            startPolling()
+        } else {
+            stopPolling()
+        }
+    }
+
     /// 用户真实拖拽（View simultaneous DragGesture 达到阈值）时调用。
     func suspendUserScroll() {
         guard !userScrollSuspended else { return }
@@ -144,6 +171,9 @@ final class ChordChartFollowModel: ObservableObject {
         descriptor = nil
         transportPlaying = false
         transportPaused = false
+        // [C2b-r1] 切歌复位 Trading 门控，避免 Coordinator 回调时序导致残留；
+        // chartVisible 仍由 chord onDisappear 权威更新，此处不主动 stopPolling（保留 C2a-r1 时序修复）。
+        tradingActive = false
         userScrollSuspended = false
         didInitialScroll = false
         highlightMeasureID = nil

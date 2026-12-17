@@ -4136,8 +4136,8 @@ struct PadRootView: View {
                     isPlaying = false   // 复位可能仍在进行的普通回放
                     isPaused = false
                     showOriginalMelody = false   // [G5] 进入 Trading 瞬间切到展开 Solo 视图
-                    // [C1 和弦谱] 成功进入 Trading（已过 source 非空 guard）强制回五线谱。
-                    chordScoreMode = .notation
+                    // [C2b-r1] 不再强制回五线谱：从 chord 发起 Trading 就留在 chord；
+                    // Trading 轮询门控由 isRunning onChange -> setTradingActive 处理。
                     tradingCoordinator.repeatCount = repeatCount   // [Repeat] 启动前同步
                     // [MET-1a] 进 Trading 前停 free 节拍器，避免与其 count-in 重叠。
                     metronome.stop()
@@ -4157,8 +4157,8 @@ struct PadRootView: View {
                     return
                 }
                 generatedSolo.removeAll()
-                // [C1 和弦谱] 付费门已通过、真正开始生成：自动回五线谱。
-                chordScoreMode = .notation
+                // [C2b-r1] 不再强制回五线谱：生成在后台管线完成，用户可留在 chord；
+                // chord 不展示新生成 Solo 音符，需手动切回五线谱查看（预期行为）。
                 JazzMidiPlayer.shared.stop()
                 self.playingNoteId = ""
                 self.startMeasureIndex = 0
@@ -4397,7 +4397,8 @@ struct PadRootView: View {
     private var chordModeToggleButton: some View {
         Button {
             triggerImpactHaptic(.light)
-            guard !tradingCoordinator.isRunning else { return }
+            // [C2b-r1] Trading 中也允许随时切换；r1 不做保活，切换会真实触发
+            // chord onDisappear/onAppear，轮询可见性由生命周期统一裁决。
             chordScoreMode = (chordScoreMode == .chordChart) ? .notation : .chordChart
         } label: {
             Image(systemName: chordScoreMode == .chordChart ? "music.note" : "square.grid.3x2")
@@ -4410,7 +4411,6 @@ struct PadRootView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(tradingCoordinator.isRunning)
         .accessibilityLabel(chordScoreMode == .chordChart ? "Show notation" : "Show chord chart")
         .help(chordScoreMode == .chordChart ? "Show notation" : "Show chord chart")
         .padding(.top, 8)
@@ -4510,7 +4510,8 @@ struct PadRootView: View {
                                 }
                             }
                             .onAppear {
-                                chordFollow.startPolling()
+                                // [C2b-r1] 可见性 + Trading 门控统一裁决；Trading 中不启动 C2a 轮询。
+                                chordFollow.setChartVisible(true)
                                 // [C1b] 真机降级比例取证（外审 P2）：仅 DEBUG、仅进入和弦谱时打印一次。
                                 // 比例口径 = 降级小节数 / 总小节数；KS 整小节降级会比五线谱更保守。
                                 #if DEBUG
@@ -4524,8 +4525,9 @@ struct PadRootView: View {
                                 #endif
                             }
                             .onDisappear {
-                                // [C2a] 离开和弦谱（切回五线谱/切歌）即停止轮询与自动滚动副作用。
-                                chordFollow.stopPolling()
+                                // [C2b-r1] 离开和弦谱（切回五线谱/切歌）标记不可见，
+                                // 由 reevaluate 停轮询；r1 互斥分支下切走即触发。
+                                chordFollow.setChartVisible(false)
                             }
                             .task(id: selectedSong?.id) {
                                 // [C2a] 配置纯时间轴；转调不改 selectedSong.id，不会重建播放轴。
@@ -4728,8 +4730,12 @@ struct PadRootView: View {
                     // [MET-1a] Trading 运行态双保险：启动动作处已停，这里覆盖其它置位路径。
                     if running {
                         metronome.stop()
+                        // [C2b-r1] Trading 走独立时间轴：停 C2a 整曲轮询并清残留高亮。
+                        chordFollow.setTradingActive(true)
                     } else {
                         MIDIPassthrough.engine.resume()
+                        // [C2b-r1] 会话结束：按 chord 当前可见性恢复轮询裁决（在五线谱则不启动）。
+                        chordFollow.setTradingActive(false)
                     }
                 }
                 // [MET-1a] App 进后台或被系统中断（inactive：来电/控制中心等）时停拍。
