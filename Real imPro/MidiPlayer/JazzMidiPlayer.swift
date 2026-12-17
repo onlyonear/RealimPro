@@ -17,6 +17,13 @@ class JazzMidiPlayer {
     // [M2-5] 回听音色是否真正就绪（sf2 加载成功才 true）。避免"节点挂着但没声"时探针误判绿。
     private var monitorReady = false
 
+    #if DEBUG
+    // [MIDI-Keys] 实时弹奏力度取证窗口（仅 DEBUG）；CoreMIDI 回调线程写入，加锁。
+    private let monitorVelLock = NSLock()
+    private var monitorVelWindow = MIDIVelocityWindow()
+    private var monitorVelLastLog: CFAbsoluteTime = 0
+    #endif
+
     // [专题13] Solo 主音色当前 program/bank（实际音色的真相记录，初值 Tenor Sax 与现状一致）。
     // switchSoloInstrument 全部 load 成功后才更新；enableMonitor 后挂时读这三个值，不再硬编码 66。
     private var currentSoloProgram: UInt8 = 66
@@ -1160,12 +1167,44 @@ class JazzMidiPlayer {
     /// 回听 note on/off。由 TradingMonitor 在 CoreMIDI 回调线程直接调用；
     /// AVAudioUnitSampler.startNote/stopNote 为线程安全接口，可在任意线程调用（无需切主线程，延迟最低）。
     func monitorNoteOn(pitch: UInt8, velocity: UInt8, channel: UInt8 = 0) {
-        monitorSampler?.startNote(pitch, withVelocity: max(1, min(127, velocity)), onChannel: channel)
+        // [MIDI-VELCOMP] 仅对采样器发声力度做可选补偿（DEBUG 档位，Release 恒等）。
+        // 注意：velocity 原始值仍用于下方 DEBUG 取证；记谱/评分/录音在更上游使用独立事件，
+        // 均不经过这里，因此本整形不影响任何 MIDI 数据与判定。
+        let soundedVelocity = MonitorVelocitySetting.shapedForMonitor(velocity)
+        monitorSampler?.startNote(pitch, withVelocity: soundedVelocity, onChannel: channel)
+        // [MIDI-Keys] 外接键盘/实时回听输入统一作为 SOLO（channel 0）点亮屏幕键盘。
+        // 仅转发 UI 事件，不改变音频；可见性门控、引用计数与清灯在 PadRootView/LiveKeyStore。
+        onKeyVisual?(pitch, 0, true)
+        #if DEBUG
+        recordMonitorVelocity(velocity)
+        #endif
     }
 
     func monitorNoteOff(pitch: UInt8, channel: UInt8 = 0) {
         monitorSampler?.stopNote(pitch, onChannel: channel)
+        // [MIDI-Keys] 与 note-on 配对灭灯（固定 SOLO）；note-off 不受 Trading 轮次门控，始终到达。
+        onKeyVisual?(pitch, 0, false)
     }
+
+    #if DEBUG
+    /// 每秒（且窗口内有 note-on）输出一行实时输入力度，供“钢琴音色偏小”取证；Release 不编译。
+    private func recordMonitorVelocity(_ velocity: UInt8) {
+        let now = CFAbsoluteTimeGetCurrent()
+        monitorVelLock.lock()
+        if monitorVelLastLog == 0 { monitorVelLastLog = now }
+        let elapsed = now - monitorVelLastLog
+        var line: String?
+        if elapsed >= 1.0 {
+            line = monitorVelWindow.summaryLine
+            monitorVelWindow.reset()
+            monitorVelLastLog = now
+        }
+        monitorVelWindow.add(velocity)
+        // 若本轮未到打印点，add 已在锁内完成；到点时先汇总旧窗口再 add 新事件，边界少计 1 个无妨。
+        monitorVelLock.unlock()
+        if let line { print("[MIDI-VEL] \(line)") }
+    }
+    #endif
 
     /// 会话停止时收掉所有回听延音（遍历 16 通道——note-on 用事件自带通道，
     /// 键盘若不在 ch0 发声，只停 ch0 会留下挂音）。不卸载节点：未触发 startNote 的
