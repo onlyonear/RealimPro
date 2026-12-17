@@ -60,6 +60,12 @@ final class TradingPassiveSession: TradingSessionProtocol {
     private(set) var turnIndex: Int = -1
     private(set) var musicAnchorNs: UInt64 = 0
 
+    /// [C2c-1] 走带只读 slot：clock 停止（finish/stop）后为 nil；暂停返回冻结值。
+    func currentTransportSlot() -> Double? {
+        guard clock.isRunning else { return nil }
+        return clock.currentSlot()
+    }
+
     var onStateChange: ((TradingSession.State, Int, Double) -> Void)?
     var onUserPhrase: ((UserPhrase, [GeneratedMeasure]) -> Void)?
     var onUserNote: ((Int, Int, Double) -> Void)?

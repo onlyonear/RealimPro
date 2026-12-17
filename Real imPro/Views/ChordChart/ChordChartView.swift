@@ -12,6 +12,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 typealias ChartMapper = ChordChartAnalysisMapper
 
@@ -47,6 +48,18 @@ struct ChordChartView: View {
     /// 原生 pan 竞争，导致谱面（尤其横屏可滚动行程较短时）难以上下滑动。手动挂起改由
     /// 后续“滚动偏移 + 程序滚动时间窗”方案识别；当前版本换小节仍自动居中（规格允许的降级）。
     var onUserBeginScroll: (() -> Void)? = nil
+
+    // C2c-1 Trading 走带（默认 nil：不挂几何上报、不显示 HUD/头像，C2a 与 Preview 零变化）。
+    var tradingPlayhead: ChordTradingPlayhead? = nil
+
+    /// 仅 Trading 且形状门通过时，由 cell GeometryReader 上报的小节 frame（grid 坐标空间）。
+    @State private var tradingMeasureFrames: [Int: CGRect] = [:]
+
+    /// Trading 形状门是否通过（不依赖高频 slot，只在配置/形状变化时计算）。
+    private var tradingShapeValid: Bool {
+        guard let ph = tradingPlayhead else { return false }
+        return ChordTradingBarMapper.shapeGate(config: ph.config, shape: ph.shape) == nil
+    }
 
     private var showsAccessory: Bool { showsDegrees || showsKeySections }
     private let accessorySpacing: CGFloat = 2
@@ -115,6 +128,35 @@ struct ChordChartView: View {
                                         ? highlightChordIndex : nil
                                 )
                                 .id("chord-measure-\(measure.id)")
+                                // [C2c-1] 仅 Trading 且形状门通过时上报小节几何；
+                                // 非 Trading 不挂 GeometryReader，保持 C2a 已验收层级。
+                                .background {
+                                    if tradingPlayhead != nil && tradingShapeValid {
+                                        GeometryReader { gp in
+                                            Color.clear.preference(
+                                                key: ChordMeasureFrameKey.self,
+                                                value: [measure.id: gp.frame(
+                                                    in: .named(ChordTradingLayout.spaceName))]
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .coordinateSpace(name: ChordTradingLayout.spaceName)
+                        .onPreferenceChange(ChordMeasureFrameKey.self) { frames in
+                            // 布局/换行变化才整体写入；slot 帧不经过这里，避免逐帧扩散。
+                            tradingMeasureFrames = frames
+                        }
+                        .overlay {
+                            // [C2c-1] 头像走带叶子层（TimelineView 限叶子，不重算 grid 主体）。
+                            if let ph = tradingPlayhead, tradingShapeValid {
+                                ChordTradingMarkerLayer(
+                                    playhead: ph,
+                                    frames: tradingMeasureFrames,
+                                    columns: columns,
+                                    measureIDs: song.measures.map(\.id),
+                                    proxy: proxy)
                             }
                         }
                     }
@@ -142,6 +184,12 @@ struct ChordChartView: View {
                     }
                 }
                 } // ScrollViewReader
+            }
+        }
+        .overlay(alignment: .bottom) {
+            // [C2c-1] 回合 HUD：形状门降级时仍显示（轮次进度）；终态 slot=nil 时叶子自隐藏。
+            if let ph = tradingPlayhead {
+                ChordTradingHUD(playhead: ph)
             }
         }
         .background(Color.white)
@@ -548,5 +596,384 @@ private enum ChordChartColor {
         let g = Double((value >> 8) & 0xFF) / 255.0
         let b = Double(value & 0xFF) / 255.0
         return Color(red: r, green: g, blue: b)
+    }
+}
+
+// MARK: - C2c-1 Trading 回合 HUD + 头像走带
+//
+// 分层：
+//  · PURE 区为只依赖基础类型的推导（slot→小节/轮次/进度、形状门、头像裁决），
+//    可被 /tmp harness 按 C2C1-PURE 标记抽取后用 macOS swiftc 直接编译断言；
+//  · View 区为独立叶子 TimelineView：高频 slot 刷新只重算叶子，不扩散到
+//    ChordChartView grid 主体，也不写入任何逐帧布局状态。
+//  本特性不改 ChordChartFollowModel / ChordFollowTimeline（逐和弦高亮归 C2c-2）。
+
+// C2C1-PURE-START
+
+/// Trading 实际发声引擎类别（由 Coordinator 按 Active/Passive 模式裁决后 latch）。
+enum TradingAvatarEngine: String, Equatable {
+    case activeRepeat
+    case activeRepeatAndRectify
+    case activeModifyAndRectify
+    case activeGrammar
+    case activeTransform
+    case passiveGrammar
+    case passiveGrammarAndTransform
+    case passiveDL
+}
+
+/// start 时锁定的传输配置；渲染期不读可变 repeatCount/roadmap/generatedSolo。
+struct TradingTransportConfiguration: Equatable {
+    let roadmapCount: Int
+    let slotsPerBar: Int
+    let barsPerTurn: Int
+    let repeatCount: Int
+    let baseTurns: Int
+    let countInBars: Int
+    let userStarts: Bool
+    let engine: TradingAvatarEngine
+}
+
+/// chord 谱侧形状输入（全局拍号 + 导入/导航标志 + 小节数）。
+struct ChordTradingShapeInput: Equatable {
+    let chartMeasureCount: Int
+    let chartSlotsPerBar: Int
+    let hasMixedMeter: Bool
+    let repeatsNotExpanded: Bool
+    let navigationNotExpanded: Bool
+}
+
+/// 头像解析结果。
+enum TradingAvatarKind: Equatable {
+    /// 用户轮固定为 App 猫图标（关联值为 imageset 名）。
+    case userCat(String)
+    /// 可加载的真实大师 imageset。
+    case master(String)
+    /// 非大师/无法权威映射时的 SF Symbol 兜底。
+    case systemFallback(String)
+}
+
+/// 单帧走带推导结果。chartBar=nil 表示形状降级、越界或终态：不把位置造假到 0。
+struct ChordTradingFrame: Equatable {
+    var isCountIn: Bool
+    var isUserTurn: Bool
+    var derivedTurn: Int
+    var turnFraction: Double
+    var barFraction: Double
+    var globalBar: Int
+    var chartBar: Int?
+    var shapeValid: Bool
+    var gateReason: String?
+}
+
+enum ChordTradingBarMapper {
+    /// 电脑侧兜底 SF Symbol（后续可替换为 RealimPro 专属电脑形象）。
+    static let fallbackSymbol = "pianokeys"
+    /// 用户轮猫图标 imageset（同时是基础语法的 LaunchIcon，电脑侧必须拒绝）。
+    static let userCatName = "LaunchIcon"
+
+    /// 由全局拍号换算每小节 slot：quarterBeats = numerator*4/denominator，1 拍=120 slot。
+    /// 4/4=480、3/4 与 6/8=360；无法解析返回 nil。
+    static func expectedSlotsPerBar(timeSignature: String) -> Int? {
+        let parts = timeSignature.split(separator: "/")
+        guard parts.count == 2,
+              let n = Int(parts[0].trimmingCharacters(in: .whitespaces)),
+              let d = Int(parts[1].trimmingCharacters(in: .whitespaces)),
+              n > 0, d > 0 else { return nil }
+        let quarterBeats = Double(n) * 4.0 / Double(d)
+        return Int((quarterBeats * 120.0).rounded())
+    }
+
+    /// 形状门：nil=可贴具体小节；非 nil=降级原因（只显示 HUD/轮次进度）。
+    static func shapeGate(config c: TradingTransportConfiguration,
+                          shape s: ChordTradingShapeInput) -> String? {
+        if s.repeatsNotExpanded || s.navigationNotExpanded { return "internalNavigation" }
+        if s.hasMixedMeter { return "mixedMeter" }
+        if c.slotsPerBar <= 0 || c.barsPerTurn <= 0 || c.roadmapCount <= 0 { return "invalidGrid" }
+        if s.chartSlotsPerBar != c.slotsPerBar { return "slotsMismatch" }
+        if s.chartMeasureCount != c.roadmapCount { return "countMismatch" }
+        if s.chartMeasureCount % c.barsPerTurn != 0 { return "turnGridMismatch" }
+        return nil
+    }
+
+    /// 由高频 slot 纯推导走带帧。slot=nil（时钟停止/终态）返回 nil，调用方不得当 0。
+    static func frame(slot raw: Double?,
+                      config c: TradingTransportConfiguration,
+                      shape s: ChordTradingShapeInput) -> ChordTradingFrame? {
+        guard let raw else { return nil }
+        let gate = shapeGate(config: c, shape: s)
+        let valid = gate == nil
+        let turnLength = c.barsPerTurn * c.slotsPerBar
+
+        // count-in（负 slot）：在第 0 小节就位、不前进；首轮角色由 latch userStarts 决定。
+        if raw < 0 {
+            return ChordTradingFrame(
+                isCountIn: true,
+                isUserTurn: c.userStarts,
+                derivedTurn: 0,
+                turnFraction: 0,
+                barFraction: 0,
+                globalBar: 0,
+                chartBar: valid ? 0 : nil,
+                shapeValid: valid,
+                gateReason: gate)
+        }
+
+        let slot = max(0, raw)
+        let spb = Double(c.slotsPerBar)
+        let globalBar = Int(floor(slot / spb))
+        let barFraction = (slot.truncatingRemainder(dividingBy: spb)) / spb
+
+        let derivedTurn: Int
+        let turnFraction: Double
+        if turnLength > 0 {
+            let tl = Double(turnLength)
+            derivedTurn = Int(floor(slot / tl))
+            turnFraction = (slot.truncatingRemainder(dividingBy: tl)) / tl
+        } else {
+            derivedTurn = 0
+            turnFraction = 0
+        }
+
+        // 多遍外部 repeat：globalBar 对单遍 roadmapCount 取模折回；
+        // 到达总长度（自然结束末帧）时 chartBar=nil，不 clamp 到假位置。
+        var chartBar: Int?
+        if valid, c.roadmapCount > 0 {
+            let totalBars = c.roadmapCount * max(1, c.repeatCount)
+            if globalBar >= 0, globalBar < totalBars {
+                let physical = globalBar % c.roadmapCount
+                if physical >= 0, physical < s.chartMeasureCount {
+                    chartBar = physical
+                }
+            }
+        }
+
+        // userStarts=true：偶数轮为用户；false：奇数轮为用户。
+        let isUserTurn = ((derivedTurn % 2 == 0) == c.userStarts)
+
+        return ChordTradingFrame(
+            isCountIn: false,
+            isUserTurn: isUserTurn,
+            derivedTurn: derivedTurn,
+            turnFraction: min(1, max(0, turnFraction)),
+            barFraction: min(1, max(0, barFraction)),
+            globalBar: globalBar,
+            chartBar: chartBar,
+            shapeValid: valid,
+            gateReason: gate)
+    }
+}
+
+enum TradingAvatarResolver {
+    /// 仅当名字非空、不是用户猫（LaunchIcon）且资源确实存在时才作为大师头像。
+    static func validMaster(_ name: String?,
+                            imageExists: (String) -> Bool) -> TradingAvatarKind? {
+        guard let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              trimmed != ChordTradingBarMapper.userCatName,
+              imageExists(trimmed) else { return nil }
+        return .master(trimmed)
+    }
+
+    /// 电脑侧头像裁决：
+    /// · Grammar / Passive Grammar：用 grammarFile 反查出的权威头像名；
+    /// · Transform / GrammarAndTransform：仅用 transformMusician 且资源存在，不回退残留 grammar；
+    /// · Repeat / Modify / Rectify / DL：统一 SF 兜底，不读 grammarFile。
+    static func computerKind(engine: TradingAvatarEngine,
+                             grammarImage: String?,
+                             transformImage: String?,
+                             imageExists: (String) -> Bool) -> TradingAvatarKind {
+        let fallback = TradingAvatarKind.systemFallback(ChordTradingBarMapper.fallbackSymbol)
+        switch engine {
+        case .activeGrammar, .passiveGrammar:
+            return validMaster(grammarImage, imageExists: imageExists) ?? fallback
+        case .activeTransform, .passiveGrammarAndTransform:
+            return validMaster(transformImage, imageExists: imageExists) ?? fallback
+        case .activeRepeat, .activeRepeatAndRectify, .activeModifyAndRectify, .passiveDL:
+            return fallback
+        }
+    }
+
+    /// 按当前轮角色在“用户猫”和“电脑头像”间选择。
+    static func markerKind(isUserTurn: Bool,
+                           computer: TradingAvatarKind) -> TradingAvatarKind {
+        isUserTurn
+            ? .userCat(ChordTradingBarMapper.userCatName)
+            : computer
+    }
+}
+
+// C2C1-PURE-END
+
+/// Pad 注入 chord 页的走带输入（含高频 slot 拉取闭包；含闭包故不合成 Equatable）。
+struct ChordTradingPlayhead {
+    let config: TradingTransportConfiguration
+    let shape: ChordTradingShapeInput
+    let isPaused: Bool
+    /// 经 TradingSettingsCard.grammarAlgos -> MasterProfileDirectory 反查的头像名（可能为 LaunchIcon）。
+    let grammarAvatarName: String?
+    /// 原始 transformMusician；View 层按 imageset 是否存在决定是否采用。
+    let transformMusician: String?
+    /// 高频拉取当前 transport slot；nil=停止/终态。
+    let slotProvider: () -> Double?
+}
+
+/// cell 小节 frame 上报 Key（仅 Trading 形状门通过时挂载）。
+struct ChordMeasureFrameKey: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+enum ChordTradingLayout {
+    static let spaceName = "chordGridSpace"
+    static let markerSize: CGFloat = 30
+    static let hudAvatarSize: CGFloat = 28
+}
+
+/// 头像渲染（猫/大师位图/SF 兜底），圆形白边。
+private struct ChordTradingAvatar: View {
+    let kind: TradingAvatarKind
+    var size: CGFloat = ChordTradingLayout.markerSize
+
+    var body: some View {
+        Group {
+            switch kind {
+            case .userCat(let name), .master(let name):
+                if let img = UIImage(named: name) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    fallbackSymbol("music.note")
+                }
+            case .systemFallback(let symbol):
+                fallbackSymbol(UIImage(systemName: symbol) != nil ? symbol : "music.note")
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(Color.white, lineWidth: 2))
+        .shadow(color: Color.black.opacity(0.28), radius: 3, x: 0, y: 1)
+    }
+
+    private func fallbackSymbol(_ symbol: String) -> some View {
+        ZStack {
+            Circle().fill(Color.accentColor)
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.46, weight: .bold))
+                .foregroundColor(.white)
+        }
+    }
+}
+
+/// 小节上方沿横向平滑移动的头像走带层（独立叶子 TimelineView）。
+private struct ChordTradingMarkerLayer: View {
+    let playhead: ChordTradingPlayhead
+    let frames: [Int: CGRect]
+    let columns: Int
+    let measureIDs: [Int]
+    let proxy: ScrollViewProxy
+
+    /// 仅在视觉行变化时触发一次 scrollTo（行内移动不滚动）。
+    @State private var lastScrolledRow: Int?
+
+    private var computerKind: TradingAvatarKind {
+        TradingAvatarResolver.computerKind(
+            engine: playhead.config.engine,
+            grammarImage: playhead.grammarAvatarName,
+            transformImage: playhead.transformMusician,
+            imageExists: { UIImage(named: $0) != nil })
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: false)) { _ in
+            if let frame = ChordTradingBarMapper.frame(
+                slot: playhead.slotProvider(),
+                config: playhead.config,
+                shape: playhead.shape),
+               let bar = frame.chartBar,
+               bar < measureIDs.count,
+               let rect = frames[measureIDs[bar]] {
+                let centerX = rect.minX + CGFloat(frame.barFraction) * rect.width
+                let centerY = rect.minY - ChordTradingLayout.markerSize / 2 - 2
+                let kind = TradingAvatarResolver.markerKind(
+                    isUserTurn: frame.isUserTurn, computer: computerKind)
+
+                ChordTradingAvatar(kind: kind)
+                    .position(x: centerX, y: centerY)
+                    .allowsHitTesting(false)
+                    .onAppear { scrollToBar(bar) }
+                    .onChange(of: bar) { newBar in scrollToBar(newBar) }
+            }
+        }
+    }
+
+    private func scrollToBar(_ bar: Int) {
+        let row = bar / max(1, columns)
+        guard row != lastScrolledRow else { return }
+        lastScrolledRow = row
+        guard bar >= 0, bar < measureIDs.count else { return }
+        // 首版居中；30–40% 视口锚点与换行手感留 iPad 真机 spike（见 C2c-1 方案 §13.7）。
+        withAnimation(.easeInOut(duration: 0.32)) {
+            proxy.scrollTo("chord-measure-\(measureIDs[bar])", anchor: .center)
+        }
+    }
+}
+
+/// 底部回合 HUD：Count-in / Your Turn / RealimPro / Paused + 轮内进度。
+/// 形状门降级时仍显示（此时无 marker 层）；终态 slot=nil 时自隐藏，避免闪 0。
+private struct ChordTradingHUD: View {
+    let playhead: ChordTradingPlayhead
+
+    private var computerKind: TradingAvatarKind {
+        TradingAvatarResolver.computerKind(
+            engine: playhead.config.engine,
+            grammarImage: playhead.grammarAvatarName,
+            transformImage: playhead.transformMusician,
+            imageExists: { UIImage(named: $0) != nil })
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { _ in
+            if playhead.isPaused {
+                capsule(label: "Paused", fraction: nil, isUser: true)
+            } else if let frame = ChordTradingBarMapper.frame(
+                slot: playhead.slotProvider(),
+                config: playhead.config,
+                shape: playhead.shape) {
+                let label: String = frame.isCountIn
+                    ? "Count-in"
+                    : (frame.isUserTurn ? "Your Turn" : "RealimPro")
+                capsule(label: label,
+                        fraction: frame.turnFraction,
+                        isUser: frame.isUserTurn)
+            }
+        }
+    }
+
+    private func capsule(label: String, fraction: Double?, isUser: Bool) -> some View {
+        let kind = TradingAvatarResolver.markerKind(isUserTurn: isUser, computer: computerKind)
+        return HStack(spacing: 10) {
+            ChordTradingAvatar(kind: kind, size: ChordTradingLayout.hudAvatarSize)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(label)
+                    .font(.system(size: 15, weight: .heavy))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                if let fraction {
+                    ProgressView(value: fraction)
+                        .frame(width: 150)
+                        .tint(.white)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Capsule().fill(Color.black.opacity(0.72)))
+        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+        .padding(.bottom, 14)
+        .allowsHitTesting(false)
     }
 }

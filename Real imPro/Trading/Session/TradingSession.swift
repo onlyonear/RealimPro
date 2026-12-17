@@ -88,6 +88,12 @@ final class TradingSession: TradingSessionProtocol {
     /// 乐队/第一轮开始的主机时刻（纳秒）——供注入器等外部对齐用
     private(set) var musicAnchorNs: UInt64 = 0
 
+    /// [C2c-1] 走带只读 slot：clock 停止（finish/stop）后为 nil；暂停返回冻结值。
+    func currentTransportSlot() -> Double? {
+        guard clock.isRunning else { return nil }
+        return clock.currentSlot()
+    }
+
     // [M2-6b-2] 滞后逐小节上屏：缓存本轮已收事件，按"已封闭的小节"重放给记谱层
     private var turnEvents: [(pitch: Int, velocity: Int, isOn: Bool, slot: Double)] = []
     private let eventsQueue = DispatchQueue(label: "trading.session.events")

@@ -86,6 +86,13 @@ final class TradingClock {
         return paused
     }
 
+    /// [C2c-1] 时钟是否仍在运行（停止/自然结束 teardown 后为 false）。
+    /// 暂停时 running 仍为 true，因此暂停期间可继续读到冻结 slot。
+    var isRunning: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return running
+    }
+
     // MARK: - 换算
 
     /// 每个 slot 多少纳秒：`(60 / bpm) / 120 × 1e9`

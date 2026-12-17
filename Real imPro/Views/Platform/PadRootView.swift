@@ -1637,6 +1637,39 @@ struct PadRootView: View {
         return displayedMeasures
     }
 
+    // MARK: - [C2c-1] chord 页 Trading 走带输入
+
+    /// 仅在 Trading 运行且已 latch 传输配置时返回 playhead；形状/导航门由 chord 层 mapper 裁决。
+    /// roadmapCount 已在 Coordinator.start 锁定为实际 skeleton.count，这里只补 chord 侧形状与头像映射。
+    private func makeChordTradingPlayhead(chart: ChordChartSong) -> ChordTradingPlayhead? {
+        guard tradingCoordinator.isRunning,
+              let config = tradingCoordinator.transportConfig else { return nil }
+
+        // chord 全局拍号 -> 期望 slots；解析失败时退回 Trading 实际 slots（拍号门仍会因其它项保守处理）。
+        let chartSpb = ChordTradingBarMapper.expectedSlotsPerBar(timeSignature: chart.timeSignature)
+            ?? config.slotsPerBar
+        let shape = ChordTradingShapeInput(
+            chartMeasureCount: chart.measures.count,
+            chartSlotsPerBar: chartSpb,
+            hasMixedMeter: selectedSong?.hasMixedTimeSignature ?? false,
+            repeatsNotExpanded: selectedSong?.repeatsNotExpanded ?? false,
+            navigationNotExpanded: selectedSong?.navigationNotExpanded ?? false)
+
+        // grammarFile -> ImproAlgorithmType -> 权威头像名（基础语法返回 LaunchIcon，由 resolver 拒绝给电脑）。
+        let grammarImage = TradingSettingsCard.grammarAlgos
+            .first { $0.grammarFileName == tradingCoordinator.grammarFile }
+            .map { MasterProfileDirectory.profile(for: $0).avatarImageName }
+
+        let coordinator = tradingCoordinator
+        return ChordTradingPlayhead(
+            config: config,
+            shape: shape,
+            isPaused: tradingCoordinator.isPaused,
+            grammarAvatarName: grammarImage,
+            transformMusician: tradingCoordinator.transformMusician,
+            slotProvider: { coordinator.tradingTransportSlot() })
+    }
+
     /// [M2-8f] Trading 会话期间，五线谱高亮源切换为累积谱的逐音高亮；其余情况走普通播放的 playingNoteId。
     /// [G5] Trading 中切 Original 时，高亮经 measureMap + noteIndexMap 从展开谱换算到原始谱
     private var effectivePlayingNoteId: String {
@@ -4497,7 +4530,9 @@ struct PadRootView: View {
                                 scrollTargetMeasureID: chordFollow.scrollTargetMeasureID,
                                 scrollToken: chordFollow.scrollToken,
                                 scrollAnimated: chordFollow.scrollAnimated,
-                                onUserBeginScroll: { chordFollow.suspendUserScroll() }
+                                onUserBeginScroll: { chordFollow.suspendUserScroll() },
+                                // [C2c-1] Trading 回合 HUD/头像走带；非 Trading 或无 latch 时为 nil。
+                                tradingPlayhead: makeChordTradingPlayhead(chart: chart)
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .overlay(alignment: .topLeading) {

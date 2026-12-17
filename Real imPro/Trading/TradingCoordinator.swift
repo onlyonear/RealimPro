@@ -21,6 +21,9 @@ final class TradingCoordinator: ObservableObject {
     @Published private(set) var isPaused = false
     @Published private(set) var phase: TradingSession.State = .idle
     @Published private(set) var turnIndex = -1
+    /// [C2c-1] 本次会话启动时锁定的传输/形状参数；teardown 后为 nil。
+    /// 走带渲染只读这份不可变快照，不读运行中可能变化的 repeatCount/roadmap。
+    @Published private(set) var transportConfig: TradingTransportConfiguration?
 
     // MARK: 面板参数（运行中置灰）
 
@@ -79,6 +82,23 @@ final class TradingCoordinator: ObservableObject {
 
         let baseTurns = max(1, roadmap.count / barsPerTurn)   // 单遍轮数：36 小节 / 4 = 9 轮
         let maxTurns = baseTurns * repeatCount               // [Repeat] 放大到 N 遍
+
+        // [C2c-1] 启动瞬间 latch 不可变传输配置（roadmapCount=实际 skeleton 单遍小节数，
+        // 不用 selectedSong.measures 替代）；引擎类别供头像裁决，避免把残留 grammarFile
+        // 当作默认 Modify/Repeat/DL 的发声来源。
+        let lockedEngine = Self.avatarEngine(
+            uiMode: uiMode,
+            responseMode: responseMode,
+            passiveEngine: passiveEngine)
+        transportConfig = TradingTransportConfiguration(
+            roadmapCount: roadmap.count,
+            slotsPerBar: slotsPerBar,
+            barsPerTurn: max(1, barsPerTurn),
+            repeatCount: max(1, repeatCount),
+            baseTurns: baseTurns,
+            countInBars: countIn ? 1 : 0,
+            userStarts: userStarts,
+            engine: lockedEngine)
 
         let session: any TradingSessionProtocol
         switch uiMode {
@@ -157,6 +177,16 @@ final class TradingCoordinator: ObservableObject {
         TradingDisplay.shared.clearHighlight()
     }
 
+    /// [C2c-1] 走带高频拉取出口（由叶子 TimelineView 每帧调用，不走 @Published）。
+    /// - 未运行 / 已拆除：nil，UI 整体移除 marker；
+    /// - 自然结束到主线程 teardown 之间 clock 已停：session 返回 nil，UI 保留末位或隐藏，
+    ///   绝不把停止态当作 slot 0 闪回首小节；
+    /// - 暂停：isRunning 仍为 true，返回冻结 slot，HUD 另显 Paused。
+    func tradingTransportSlot() -> Double? {
+        guard isRunning else { return nil }
+        return session?.currentTransportSlot()
+    }
+
     // MARK: 私有
 
     /// 自然结束：保留累积谱面，只复位运行状态。
@@ -174,5 +204,31 @@ final class TradingCoordinator: ObservableObject {
         isPaused = false
         phase = .idle
         turnIndex = -1
+        transportConfig = nil
+    }
+
+    /// [C2c-1] 按 Active/Passive 实际发声引擎裁决头像类别。
+    /// 默认 Modify/Rectify、Repeat、DL 等模式不得读取残留 grammarFile 显示大师。
+    private static func avatarEngine(
+        uiMode: TradingUIMode,
+        responseMode: TradingResponseMode,
+        passiveEngine: TradingPassiveSession.PassiveEngine
+    ) -> TradingAvatarEngine {
+        switch uiMode {
+        case .active:
+            switch responseMode {
+            case .repeatMode:         return .activeRepeat
+            case .repeatAndRectify:   return .activeRepeatAndRectify
+            case .modifyAndRectify:   return .activeModifyAndRectify
+            case .useGrammar:         return .activeGrammar
+            case .useTransform:       return .activeTransform
+            }
+        case .passive:
+            switch passiveEngine {
+            case .dl:                  return .passiveDL
+            case .grammar:             return .passiveGrammar
+            case .grammarAndTransform: return .passiveGrammarAndTransform
+            }
+        }
     }
 }

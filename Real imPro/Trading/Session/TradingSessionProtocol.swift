@@ -21,4 +21,9 @@ protocol TradingSessionProtocol: AnyObject {
     func pause()
     func resume()
     func stop()
+
+    /// [C2c-1] 走带/播放头只读出口：正文相对 slot（0=第一轮起点，负=count-in）。
+    /// 时钟已停止（手动 stop / 自然结束 teardown）时返回 nil，
+    /// 调用方不得把停止态当作 slot 0 定位；暂停时返回冻结 slot。
+    func currentTransportSlot() -> Double?
 }
