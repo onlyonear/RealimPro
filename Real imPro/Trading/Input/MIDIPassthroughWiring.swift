@@ -11,7 +11,8 @@ import CoreMIDI
 /// 生产发声适配器：包 JazzMidiPlayer 的回听采样器。
 final class JazzMonitorSounder: MIDIMonitorSounding {
     func noteOn(pitch: UInt8, velocity: UInt8, channel: UInt8) {
-        JazzMidiPlayer.shared.monitorNoteOn(pitch: pitch, velocity: velocity, channel: channel)
+        // [MIDI-VELCOMP] 常驻直通是真人输入，走 live 入口应用监听力度补偿。
+        JazzMidiPlayer.shared.liveMonitorNoteOn(pitch: pitch, velocity: velocity, channel: channel)
     }
     func noteOff(pitch: UInt8, channel: UInt8) {
         JazzMidiPlayer.shared.monitorNoteOff(pitch: pitch, channel: channel)

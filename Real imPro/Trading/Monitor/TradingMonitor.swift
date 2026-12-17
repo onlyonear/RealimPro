@@ -49,7 +49,8 @@ final class TradingMonitor {
             debugFeedNoteOnCount += 1
             #endif
             let v = UInt8(max(1, min(127, event.velocity)))
-            JazzMidiPlayer.shared.monitorNoteOn(pitch: p, velocity: v, channel: ch)
+            // [MIDI-VELCOMP] 用户实时输入：走 live 入口（仅监听力度补偿 + 真人力度取证）。
+            JazzMidiPlayer.shared.liveMonitorNoteOn(pitch: p, velocity: v, channel: ch)
         } else {
             JazzMidiPlayer.shared.monitorNoteOff(pitch: p, channel: ch)
         }

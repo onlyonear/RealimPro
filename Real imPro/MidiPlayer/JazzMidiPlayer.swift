@@ -1166,18 +1166,30 @@ class JazzMidiPlayer {
 
     /// 回听 note on/off。由 TradingMonitor 在 CoreMIDI 回调线程直接调用；
     /// AVAudioUnitSampler.startNote/stopNote 为线程安全接口，可在任意线程调用（无需切主线程，延迟最低）。
+    /// 程序化/电脑回放监听 note-on（如 TradingPlayback 电脑回应）：保持原始力度，
+    /// 不做真人力度补偿，也不计入真人力度取证。灯事件照常。
     func monitorNoteOn(pitch: UInt8, velocity: UInt8, channel: UInt8 = 0) {
-        // [MIDI-VELCOMP] 仅对采样器发声力度做可选补偿（DEBUG 档位，Release 恒等）。
-        // 注意：velocity 原始值仍用于下方 DEBUG 取证；记谱/评分/录音在更上游使用独立事件，
-        // 均不经过这里，因此本整形不影响任何 MIDI 数据与判定。
-        let soundedVelocity = MonitorVelocitySetting.shapedForMonitor(velocity)
-        monitorSampler?.startNote(pitch, withVelocity: soundedVelocity, onChannel: channel)
-        // [MIDI-Keys] 外接键盘/实时回听输入统一作为 SOLO（channel 0）点亮屏幕键盘。
-        // 仅转发 UI 事件，不改变音频；可见性门控、引用计数与清灯在 PadRootView/LiveKeyStore。
-        onKeyVisual?(pitch, 0, true)
+        let sounded = MonitorVelocitySetting.soundedVelocity(raw: velocity, source: .playback)
+        emitMonitorNoteOn(pitch: pitch, soundedVelocity: sounded, channel: channel)
+    }
+
+    /// 真人 MIDI 输入监听 note-on（外接键盘直通 / Trading 用户轮回听）。
+    /// 原始力度仅用于 DEBUG 取证；实际发声按用户档位做 gamma 补偿。
+    /// 记谱/评分/录音在更上游使用独立 MIDI 事件，不经过本方法，故不影响任何数据与判定。
+    func liveMonitorNoteOn(pitch: UInt8, velocity: UInt8, channel: UInt8 = 0) {
         #if DEBUG
         recordMonitorVelocity(velocity)
         #endif
+        let sounded = MonitorVelocitySetting.soundedVelocity(raw: velocity, source: .liveInput)
+        emitMonitorNoteOn(pitch: pitch, soundedVelocity: sounded, channel: channel)
+    }
+
+    /// 监听采样器发声 + SOLO 键灯的共同出口（力度已由调用方按来源处理）。
+    private func emitMonitorNoteOn(pitch: UInt8, soundedVelocity: UInt8, channel: UInt8) {
+        monitorSampler?.startNote(pitch, withVelocity: soundedVelocity, onChannel: channel)
+        // [MIDI-Keys] 外接键盘/实时回听/电脑回应统一作为 SOLO（channel 0）点亮屏幕键盘。
+        // 仅转发 UI 事件，不改变音频；可见性门控、引用计数与清灯在 PadRootView/LiveKeyStore。
+        onKeyVisual?(pitch, 0, true)
     }
 
     func monitorNoteOff(pitch: UInt8, channel: UInt8 = 0) {

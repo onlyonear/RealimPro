@@ -36,10 +36,8 @@ struct LiveKeysPanel: View {
 
             VisualizerModePicker()
 
-            #if DEBUG
-            // [MIDI-VELCOMP] 实时监听力度补偿 A/B（仅 DEBUG；Release 不显示、固定原声）。
+            // [MIDI-VELCOMP] 真人输入监听力度档位（正式功能，Debug/Release 均可见）。
             MonitorVelocityDebugMenu()
-            #endif
 
             Spacer()
 
