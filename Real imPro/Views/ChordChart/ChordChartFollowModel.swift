@@ -12,6 +12,23 @@
 import Foundation
 import Combine
 
+// MARK: - C2c-2 Trading 逐和弦高亮输入
+
+/// Pad 在 Trading 生命周期点注入的高亮依赖。
+/// 含 `slotProvider` 闭包，故不遵循 Equatable（C2c-1 同款约束）；不做逐帧比较。
+struct TradingHighlightInput {
+    let config: TradingTransportConfiguration
+    /// chord 侧形状/导航门输入，由 Pad 用与 C2c-1 走带同一方法组装。
+    let shape: ChordTradingShapeInput
+    /// 启动 skeleton 的发声 onset 指纹。
+    let fingerprint: TradingRoadmapFingerprint
+    let isBuiltin: Bool
+    /// Coordinator 内部递增的会话 token；Pad 只读传入，不能自行指定。
+    let sessionToken: UInt64
+    /// 高频拉取当前 transport slot；nil = 停止/终态（不是合法 slot 0）。
+    let slotProvider: () -> Double?
+}
+
 @MainActor
 final class ChordChartFollowModel: ObservableObject {
 
@@ -49,6 +66,11 @@ final class ChordChartFollowModel: ObservableObject {
     private var lastLoggedReason: ChordFollowReason?
     private var lastLoggedSession: UInt64?
     private var didLogMissingDescriptor = false
+
+    // [C2c-2] Trading 逐和弦高亮 provider；nil = 当前无 Trading 高亮会话。
+    private var tradingInput: TradingHighlightInput?
+    private var tradingToken: UInt64?
+    private var tradingGateLogged: ChordTradingHighlightGate?
 
     deinit {
         timer?.invalidate()
@@ -134,16 +156,37 @@ final class ChordChartFollowModel: ObservableObject {
         reevaluatePolling()
     }
 
-    /// Trading 会话走独立时间轴（count-in/turn/分段播放），C2a 整曲 descriptor 不适用：
-    /// 停掉常规轮询并清残留高亮；结束后按 chord 当前可见性恢复。
+    /// Trading 会话走独立时间轴（count-in/turn/分段播放）。
+    /// [C2c-2] 是否运行 30Hz 由“是否已注入 Trading highlight provider”共同决定：
+    /// Trading 中 chord 可见且 provider 就绪时也要轮询逐和弦高亮；provider 晚注入时
+    /// 由 setTradingHighlight -> reevaluate 启动。进出 Trading 都清高亮发布值，
+    /// 但不清 C2a descriptor（旧会话由 ChordFollowClock session 门丢弃）。
     func setTradingActive(_ active: Bool) {
         tradingActive = active
-        if active { clearHighlight() }
+        clearHighlight()
+        reevaluatePolling()
+    }
+
+    /// [C2c-2] 注入或清除 Trading 高亮 provider。
+    /// 仅由 Pad 生命周期事件调用（isRunning 变化、chord `.task` 配置完成、切歌清理），
+    /// 不得放进随 SwiftUI body 重算的路径，避免反复清空高亮 / 重置门日志。
+    func setTradingHighlight(_ input: TradingHighlightInput?) {
+        tradingInput = input
+        tradingToken = input?.sessionToken
+        tradingGateLogged = nil
+        if input != nil {
+            // 进入 Trading 先清 C2a 残留；首个有效 Trading 位置再写高亮。
+            clearHighlight()
+        }
         reevaluatePolling()
     }
 
     private func reevaluatePolling() {
-        if chartVisible && !tradingActive {
+        let shouldRun = ChordTradingPollingPolicy.shouldRun(
+            chartVisible: chartVisible,
+            tradingActive: tradingActive,
+            hasHighlightInput: tradingInput != nil)
+        if shouldRun {
             startPolling()
         } else {
             stopPolling()
@@ -174,6 +217,10 @@ final class ChordChartFollowModel: ObservableObject {
         // [C2b-r1] 切歌复位 Trading 门控，避免 Coordinator 回调时序导致残留；
         // chartVisible 仍由 chord onDisappear 权威更新，此处不主动 stopPolling（保留 C2a-r1 时序修复）。
         tradingActive = false
+        // [C2c-2] 清 Trading provider/token/门日志；迟到的 setTradingHighlight(nil) 幂等。
+        tradingInput = nil
+        tradingToken = nil
+        tradingGateLogged = nil
         userScrollSuspended = false
         didInitialScroll = false
         highlightMeasureID = nil
@@ -198,6 +245,16 @@ final class ChordChartFollowModel: ObservableObject {
     // MARK: - 30Hz tick
 
     private func tick() {
+        // [C2c-2] Trading 与 C2a 普通播放互斥分流；Trading 分支不读 JazzMidiPlayer 快照、
+        // 不校验 C2a sessionID、不递增 scrollToken（滚动唯一归 C2c-1 MarkerLayer）。
+        if tradingActive {
+            tickTrading()
+            return
+        }
+        tickStandard()
+    }
+
+    private func tickStandard() {
         // 播放中但没有 latch 到 descriptor：仅记录一次（死入口/未覆盖入口），不高亮。
         guard let d = descriptor else {
             if transportPlaying, !didLogMissingDescriptor {
@@ -249,6 +306,66 @@ final class ChordChartFollowModel: ObservableObject {
             clearHighlight()
         case .follow(let p):
             apply(p)
+        }
+    }
+
+    // MARK: - C2c-2 Trading tick
+
+    private func tickTrading() {
+        guard let input = tradingInput else { return }
+
+        // 旧会话延迟 tick / 切歌 reset 后 token 已失效：不写任何高亮，也不清新会话状态。
+        guard ChordTradingSessionGuard.accepts(boundToken: tradingToken,
+                                               incomingToken: input.sessionToken) else {
+            return
+        }
+
+        let timeline = build.timeline
+        let gate = ChordTradingPositionMapper.gate(
+            config: input.config,
+            shape: input.shape,
+            fingerprint: input.fingerprint,
+            timeline: timeline,
+            isBuiltin: input.isBuiltin)
+
+        guard gate.isOK, let timeline else {
+            if tradingGateLogged != gate {
+                tradingGateLogged = gate
+                log("trading gate=\(gate.logName)")
+                // 仅 DEBUG 输出 slot 形状数组，不高频打印和弦名（终审约束 5）。
+                if case .fingerprintMismatch(let bar, let trading, let timelineSlots) = gate {
+                    log("trading fingerprint mismatch bar=\(bar) " +
+                        "trading=\(trading) timeline=\(timelineSlots)")
+                }
+            }
+            clearHighlight()
+            return
+        }
+        if tradingGateLogged != nil {
+            tradingGateLogged = nil
+            log("trading gate recovered")
+        }
+
+        // slot=nil（停止/自然结束/teardown）、负（count-in）、越界均由决策归一为 clear/countIn。
+        let decision = ChordTradingPositionMapper.decide(
+            slot: input.slotProvider(),
+            gate: gate,
+            config: input.config,
+            timeline: timeline)
+
+        switch decision {
+        case .follow(let measureID, let chordIndex):
+            // 只写高亮；刻意不触碰 scrollTargetMeasureID/scrollToken（避免与 C2c-1 双滚动源）。
+            if highlightMeasureID != measureID {
+                highlightMeasureID = measureID
+            }
+            if highlightChordIndex != chordIndex {
+                highlightChordIndex = chordIndex
+            }
+        case .countIn, .clear:
+            clearHighlight()
+        case .discardStaleSession, .inactive:
+            break
         }
     }
 

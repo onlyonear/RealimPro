@@ -1645,15 +1645,8 @@ struct PadRootView: View {
         guard tradingCoordinator.isRunning,
               let config = tradingCoordinator.transportConfig else { return nil }
 
-        // chord 全局拍号 -> 期望 slots；解析失败时退回 Trading 实际 slots（拍号门仍会因其它项保守处理）。
-        let chartSpb = ChordTradingBarMapper.expectedSlotsPerBar(timeSignature: chart.timeSignature)
-            ?? config.slotsPerBar
-        let shape = ChordTradingShapeInput(
-            chartMeasureCount: chart.measures.count,
-            chartSlotsPerBar: chartSpb,
-            hasMixedMeter: selectedSong?.hasMixedTimeSignature ?? false,
-            repeatsNotExpanded: selectedSong?.repeatsNotExpanded ?? false,
-            navigationNotExpanded: selectedSong?.navigationNotExpanded ?? false)
+        // [C2c-2] 形状/导航输入与逐和弦高亮共用同一构造，避免两份拍号/导航标志逻辑漂移。
+        let shape = makeChordTradingShape(chart: chart, fallbackSlotsPerBar: config.slotsPerBar)
 
         // grammarFile -> ImproAlgorithmType -> 权威头像名（基础语法返回 LaunchIcon，由 resolver 拒绝给电脑）。
         let grammarImage = TradingSettingsCard.grammarAlgos
@@ -1668,6 +1661,62 @@ struct PadRootView: View {
             grammarAvatarName: grammarImage,
             transformMusician: tradingCoordinator.transformMusician,
             slotProvider: { coordinator.tradingTransportSlot() })
+    }
+
+    /// [C2c-2] 组装 chord 侧形状/导航门输入，供 C2c-1 走带与 C2c-2 逐和弦高亮共用。
+    /// - Parameter fallbackSlotsPerBar: Trading 已 latch 的实际 slots；缺省时再回退 480。
+    private func makeChordTradingShape(chart: ChordChartSong,
+                                       fallbackSlotsPerBar: Int? = nil) -> ChordTradingShapeInput {
+        // chord 全局拍号 -> 期望 slots；解析失败时退回 Trading 实际 slots（拍号门仍会因其它项保守处理）。
+        let chartSpb = ChordTradingBarMapper.expectedSlotsPerBar(timeSignature: chart.timeSignature)
+            ?? fallbackSlotsPerBar
+            ?? tradingCoordinator.transportConfig?.slotsPerBar
+            ?? 480
+        return ChordTradingShapeInput(
+            chartMeasureCount: chart.measures.count,
+            chartSlotsPerBar: chartSpb,
+            hasMixedMeter: selectedSong?.hasMixedTimeSignature ?? false,
+            repeatsNotExpanded: selectedSong?.repeatsNotExpanded ?? false,
+            navigationNotExpanded: selectedSong?.navigationNotExpanded ?? false)
+    }
+
+    /// [C2c-2] 按 Coordinator 当前 latch 同步 Trading 逐和弦高亮 provider。
+    ///
+    /// 终审约束 1：只允许在明确生命周期点调用——`isRunning` 变化、chord `.task` 配置完成、
+    /// 切歌清理；**不得**放进 SwiftUI body 重算路径（`makeChordTradingPlayhead` 虽在 body 调用，
+    /// 但它只产出值、不调用本方法、不清空 FollowModel 高亮）。
+    /// config/fingerprint 缺失或非运行时注入 nil，由 FollowModel 停 Trading 轮询。
+    private func syncChordTradingHighlight() {
+        guard tradingCoordinator.isRunning,
+              let config = tradingCoordinator.transportConfig,
+              let fingerprint = tradingCoordinator.chordFingerprint else {
+            chordFollow.setTradingHighlight(nil)
+            return
+        }
+
+        let shape: ChordTradingShapeInput
+        if let chart = chordChartSong {
+            shape = makeChordTradingShape(chart: chart, fallbackSlotsPerBar: config.slotsPerBar)
+        } else {
+            // 无 chord 展示模型（极端时序）：强制形状/导航门失败，只保留 C2c-1 HUD，不猜高亮。
+            shape = ChordTradingShapeInput(
+                chartMeasureCount: config.roadmapCount,
+                chartSlotsPerBar: config.slotsPerBar,
+                hasMixedMeter: true,
+                repeatsNotExpanded: true,
+                navigationNotExpanded: true)
+        }
+
+        let token = tradingCoordinator.tradingSessionToken
+        let coordinator = tradingCoordinator
+        chordFollow.setTradingHighlight(
+            TradingHighlightInput(
+                config: config,
+                shape: shape,
+                fingerprint: fingerprint,
+                isBuiltin: selectedSongIsFromBuiltin,
+                sessionToken: token,
+                slotProvider: { coordinator.tradingTransportSlot() }))
     }
 
     /// [M2-8f] Trading 会话期间，五线谱高亮源切换为累积谱的逐音高亮；其余情况走普通播放的 playingNoteId。
@@ -4165,6 +4214,13 @@ struct PadRootView: View {
                             sectionName: m.sectionName,
                             slotsPerMeasure: m.slotsPerMeasure)
                     }
+                    // [C2c-2] 指纹必须从与 start 同一 skeleton 数组提取（map 之后），
+                    // 过滤复用 Trading 精确 NC/空判定；非标准 NC 不在此归一，不符即保守降级。
+                    let chordFingerprint = TradingRoadmapFingerprint(
+                        measures: skeleton.map {
+                            (slotsPerBar: $0.slotsPerMeasure, chordSlots: $0.chordSlots)
+                        },
+                        isSilence: TradingChordSkeleton.isSilence)
                     TradingDisplay.shared.clear()
                     isPlaying = false   // 复位可能仍在进行的普通回放
                     isPaused = false
@@ -4179,7 +4235,8 @@ struct PadRootView: View {
                     tradingCoordinator.start(roadmap: skeleton,
                                              bpm: tempo,
                                              slotsPerBar: slotsPerBar,
-                                             style: selectedStyle.rawValue)
+                                             style: selectedStyle.rawValue,
+                                             chordFingerprint: chordFingerprint)
                     return
                 }
                 // [P2] 生成按钮付费门：Grammar 付费大师文法 或 Learning，未购拦截
@@ -4573,6 +4630,12 @@ struct PadRootView: View {
                                     hasMixedTimeSignature: song.hasMixedTimeSignature,
                                     build: chordFollowBuild(for: chart)
                                 )
+                                // [C2c-2] chord 视图晚于 Trading 出现 / build 由 unavailable 变
+                                // success 时，在配置完成后补偿注入；onAppear 只负责可见性恢复，
+                                // 不在每次出现时清空高亮（终审约束 2）。token 不变，重复注入幂等。
+                                if tradingCoordinator.isRunning {
+                                    syncChordTradingHighlight()
+                                }
                             }
                         } else if displayedMeasures.isEmpty {
                             Color.clear
@@ -4765,12 +4828,17 @@ struct PadRootView: View {
                     // [MET-1a] Trading 运行态双保险：启动动作处已停，这里覆盖其它置位路径。
                     if running {
                         metronome.stop()
-                        // [C2b-r1] Trading 走独立时间轴：停 C2a 整曲轮询并清残留高亮。
+                        // [C2b-r1] Trading 走独立时间轴：门控 C2a 整曲轮询并清残留高亮。
                         chordFollow.setTradingActive(true)
+                        // [C2c-2] config/fingerprint 已在 start 内 latch，注入逐和弦 provider；
+                        // 仅在 isRunning 生命周期点调用，不随 body 重算清空高亮。
+                        syncChordTradingHighlight()
                     } else {
                         MIDIPassthrough.engine.resume()
                         // [C2b-r1] 会话结束：按 chord 当前可见性恢复轮询裁决（在五线谱则不启动）。
                         chordFollow.setTradingActive(false)
+                        // [C2c-2] 显式移除 Trading provider；迟到的切歌 reset 清理幂等。
+                        chordFollow.setTradingHighlight(nil)
                     }
                 }
                 // [MET-1a] App 进后台或被系统中断（inactive：来电/控制中心等）时停拍。

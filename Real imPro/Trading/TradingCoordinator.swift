@@ -25,6 +25,12 @@ final class TradingCoordinator: ObservableObject {
     /// 走带渲染只读这份不可变快照，不读运行中可能变化的 repeatCount/roadmap。
     @Published private(set) var transportConfig: TradingTransportConfiguration?
 
+    /// [C2c-2] 启动 skeleton 的发声 onset 指纹（与 transportConfig 同生命周期）；teardown 置 nil。
+    private(set) var chordFingerprint: TradingRoadmapFingerprint?
+    /// [C2c-2] 会话单调 token：仅在 start 通过 guard 后内部递增，teardown 不重置。
+    /// FollowModel 用它丢弃旧会话的延迟 tick；Pad 只读、不可指定。
+    @Published private(set) var tradingSessionToken: UInt64 = 0
+
     // MARK: 面板参数（运行中置灰）
 
     @Published var userStarts = true
@@ -63,8 +69,12 @@ final class TradingCoordinator: ObservableObject {
     ///   - roadmap: 伴奏和弦谱（当前 generatedSolo）
     ///   - bpm: 工具栏全局速度（启动时锁定）
     ///   - slotsPerBar: 每小节 slot（4/4=480，3/4=360）
-    func start(roadmap: [GeneratedMeasure], bpm: Int, slotsPerBar: Int, style: String) {
+    func start(roadmap: [GeneratedMeasure], bpm: Int, slotsPerBar: Int, style: String,
+               chordFingerprint: TradingRoadmapFingerprint? = nil) {
         guard !isRunning, !roadmap.isEmpty else { return }   // [fix157] 空 roadmap 不启动，杜绝空白卡死
+
+        // [C2c-2] guard 通过后、创建 session 前递增会话 token；失败启动不消耗 token。
+        tradingSessionToken &+= 1
 
         let input = TradingMIDIInput()
         input.start()
@@ -99,6 +109,7 @@ final class TradingCoordinator: ObservableObject {
             countInBars: countIn ? 1 : 0,
             userStarts: userStarts,
             engine: lockedEngine)
+        self.chordFingerprint = chordFingerprint
 
         let session: any TradingSessionProtocol
         switch uiMode {
@@ -205,6 +216,8 @@ final class TradingCoordinator: ObservableObject {
         phase = .idle
         turnIndex = -1
         transportConfig = nil
+        // [C2c-2] 清指纹但保留单调递增的 tradingSessionToken，避免新旧会话 token 碰撞。
+        chordFingerprint = nil
     }
 
     /// [C2c-1] 按 Active/Passive 实际发声引擎裁决头像类别。
