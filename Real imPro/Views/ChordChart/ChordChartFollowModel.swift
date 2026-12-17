@@ -71,6 +71,8 @@ final class ChordChartFollowModel: ObservableObject {
     private var tradingInput: TradingHighlightInput?
     private var tradingToken: UInt64?
     private var tradingGateLogged: ChordTradingHighlightGate?
+    /// [C2c-3a] 事件驱动预算的总门缓存；仅在注入/configure 时重算，30Hz tick 只读。
+    private var tradingGate: ChordTradingHighlightGate?
 
     deinit {
         timer?.invalidate()
@@ -95,6 +97,11 @@ final class ChordChartFollowModel: ObservableObject {
         self.mixedTimeSignature = hasMixedTimeSignature
         self.build = build
         evaluateStaticReasonLog()
+        // [C2c-3a] chord `.task` 晚配置 / build 由 unavailable 变 success 时，
+        // 若 Trading provider 已在，按新 timeline 事件驱动重算一次门（tick 不自行全量计算）。
+        if tradingInput != nil {
+            recomputeTradingGate()
+        }
     }
 
     // MARK: - 播放会话 latch（三个 live 播放入口，playWithAccompaniment 返回后）
@@ -179,6 +186,8 @@ final class ChordChartFollowModel: ObservableObject {
             clearHighlight()
         }
         reevaluatePolling()
+        // [C2c-3a] 注入/清除是 gate 的权威重算事件；nil 时清空缓存且不产生 recovered 日志。
+        recomputeTradingGate()
     }
 
     private func reevaluatePolling() {
@@ -221,6 +230,8 @@ final class ChordChartFollowModel: ObservableObject {
         tradingInput = nil
         tradingToken = nil
         tradingGateLogged = nil
+        // [C2c-3a] 同步清事件预算缓存。
+        tradingGate = nil
         userScrollSuspended = false
         didInitialScroll = false
         highlightMeasureID = nil
@@ -320,30 +331,18 @@ final class ChordChartFollowModel: ObservableObject {
             return
         }
 
-        let timeline = build.timeline
-        let gate = ChordTradingPositionMapper.gate(
-            config: input.config,
-            shape: input.shape,
-            fingerprint: input.fingerprint,
-            timeline: timeline,
-            isBuiltin: input.isBuiltin)
-
-        guard gate.isOK, let timeline else {
-            if tradingGateLogged != gate {
-                tradingGateLogged = gate
-                log("trading gate=\(gate.logName)")
-                // 仅 DEBUG 输出 slot 形状数组，不高频打印和弦名（终审约束 5）。
-                if case .fingerprintMismatch(let bar, let trading, let timelineSlots) = gate {
-                    log("trading fingerprint mismatch bar=\(bar) " +
-                        "trading=\(trading) timeline=\(timelineSlots)")
-                }
-            }
+        // [C2c-3a] gate 由 setTradingHighlight/configure 事件预算并缓存；
+        // 30Hz tick 不再每帧重建 timelineByBar / 全量比对，也不重复打日志。
+        guard let gate = tradingGate else {
+            // 事件预算尚未发生（理论上注入时即算）：保守清空，不自行全量计算。
             clearHighlight()
             return
         }
-        if tradingGateLogged != nil {
-            tradingGateLogged = nil
-            log("trading gate recovered")
+
+        guard gate.isOK, let timeline = build.timeline else {
+            // 非 ok 门 / timeline 缺失：清空当前高亮；门原因日志已在预算事件点输出并去重。
+            clearHighlight()
+            return
         }
 
         // slot=nil（停止/自然结束/teardown）、负（count-in）、越界均由决策归一为 clear/countIn。
@@ -366,6 +365,41 @@ final class ChordChartFollowModel: ObservableObject {
             clearHighlight()
         case .discardStaleSession, .inactive:
             break
+        }
+    }
+
+    /// [C2c-3a] 仅在注入 Trading provider / chord configure 完成等事件点重算总门，
+    /// 并按日志策略输出一次状态转换；30Hz `tickTrading()` 只读 `tradingGate` 缓存。
+    private func recomputeTradingGate() {
+        guard let input = tradingInput else {
+            // 清除/切歌：不产生 recovered 日志，直接丢弃缓存与去重状态。
+            tradingGate = nil
+            tradingGateLogged = nil
+            return
+        }
+
+        let gate = ChordTradingPositionMapper.gate(
+            config: input.config,
+            shape: input.shape,
+            fingerprint: input.fingerprint,
+            timeline: build.timeline,
+            isBuiltin: input.isBuiltin)
+        tradingGate = gate
+
+        switch ChordTradingGateLogPolicy.transition(loggedGate: tradingGateLogged, current: gate) {
+        case .none:
+            break
+        case .blocked(let blocked):
+            tradingGateLogged = blocked
+            log("trading gate=\(blocked.logName)")
+            // 仅 DEBUG 输出 slot 形状数组，不高频打印和弦名（C2c-2 终审约束 5）。
+            if case .fingerprintMismatch(let bar, let trading, let timelineSlots) = blocked {
+                log("trading fingerprint mismatch bar=\(bar) " +
+                    "trading=\(trading) timeline=\(timelineSlots)")
+            }
+        case .recovered:
+            tradingGateLogged = nil
+            log("trading gate recovered")
         }
     }
 

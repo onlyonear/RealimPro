@@ -211,3 +211,32 @@ enum ChordTradingPositionMapper {
                        visibleChordIndex: position.highlightVisibleChordIndex)
     }
 }
+
+// MARK: - C2c-3a gate 日志去重策略（纯函数，可离线 harness）
+
+/// 一次 gate 状态跨越应输出的日志事件。
+enum ChordTradingGateLogEvent: Equatable {
+    /// 进入一个与上次已记录不同的非 ok 门（含 mismatch 关联数组变化）。
+    case blocked(ChordTradingHighlightGate)
+    /// 从非 ok 门恢复到 `.ok`。
+    case recovered
+}
+
+/// 事件驱动预算下的日志去重：30Hz tick 只读缓存、不重复打印；
+/// 仅在 setTradingHighlight/configure 重算 gate 后由本策略判定是否落日志。
+enum ChordTradingGateLogPolicy {
+    /// - Parameters:
+    ///   - loggedGate: 上一次已记录的“非 ok 门”；nil 表示当前没有未恢复的阻塞日志。
+    ///   - current: 本次事件点重算得到的完整 gate。
+    /// - Returns: 应输出的事件；nil 表示仍处于同一阻塞门或首次即为 ok，不打印。
+    static func transition(loggedGate: ChordTradingHighlightGate?,
+                           current: ChordTradingHighlightGate) -> ChordTradingGateLogEvent? {
+        if current.isOK {
+            return loggedGate != nil ? .recovered : nil
+        }
+        // Gate 已合成 Equatable：fingerprintMismatch 的 bar/两侧数组变化也会判定为不同，
+        // 从而在首个分歧小节变化时允许再打一次；相同门不重复刷。
+        guard loggedGate != current else { return nil }
+        return .blocked(current)
+    }
+}

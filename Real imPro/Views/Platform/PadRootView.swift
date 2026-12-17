@@ -1654,13 +1654,20 @@ struct PadRootView: View {
             .map { MasterProfileDirectory.profile(for: $0).avatarImageName }
 
         let coordinator = tradingCoordinator
+        // [C2c-3a] 头像裁决/资源存在性在构造时解析一次；叶子 TimelineView 不再每帧查询。
+        let computerKind = TradingAvatarResolver.computerKind(
+            engine: config.engine,
+            grammarImage: grammarImage,
+            transformImage: tradingCoordinator.transformMusician,
+            imageExists: { UIImage(named: $0) != nil })
         return ChordTradingPlayhead(
             config: config,
             shape: shape,
             isPaused: tradingCoordinator.isPaused,
             grammarAvatarName: grammarImage,
             transformMusician: tradingCoordinator.transformMusician,
-            slotProvider: { coordinator.tradingTransportSlot() })
+            slotProvider: { coordinator.tradingTransportSlot() },
+            computerKind: computerKind)
     }
 
     /// [C2c-2] 组装 chord 侧形状/导航门输入，供 C2c-1 走带与 C2c-2 逐和弦高亮共用。

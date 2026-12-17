@@ -816,6 +816,8 @@ struct ChordTradingPlayhead {
     let transformMusician: String?
     /// 高频拉取当前 transport slot；nil=停止/终态。
     let slotProvider: () -> Double?
+    /// [C2c-3a] 构造时一次性裁决的电脑头像（避免 60/30fps 闭包内重复 resolver/UIImage 查询）。
+    let computerKind: TradingAvatarKind
 }
 
 /// cell 小节 frame 上报 Key（仅 Trading 形状门通过时挂载）。
@@ -879,14 +881,6 @@ private struct ChordTradingMarkerLayer: View {
     /// 仅在视觉行变化时触发一次 scrollTo（行内移动不滚动）。
     @State private var lastScrolledRow: Int?
 
-    private var computerKind: TradingAvatarKind {
-        TradingAvatarResolver.computerKind(
-            engine: playhead.config.engine,
-            grammarImage: playhead.grammarAvatarName,
-            transformImage: playhead.transformMusician,
-            imageExists: { UIImage(named: $0) != nil })
-    }
-
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: false)) { _ in
             if let frame = ChordTradingBarMapper.frame(
@@ -899,7 +893,7 @@ private struct ChordTradingMarkerLayer: View {
                 let centerX = rect.minX + CGFloat(frame.barFraction) * rect.width
                 let centerY = rect.minY - ChordTradingLayout.markerSize / 2 - 2
                 let kind = TradingAvatarResolver.markerKind(
-                    isUserTurn: frame.isUserTurn, computer: computerKind)
+                    isUserTurn: frame.isUserTurn, computer: playhead.computerKind)
 
                 ChordTradingAvatar(kind: kind)
                     .position(x: centerX, y: centerY)
@@ -927,14 +921,6 @@ private struct ChordTradingMarkerLayer: View {
 private struct ChordTradingHUD: View {
     let playhead: ChordTradingPlayhead
 
-    private var computerKind: TradingAvatarKind {
-        TradingAvatarResolver.computerKind(
-            engine: playhead.config.engine,
-            grammarImage: playhead.grammarAvatarName,
-            transformImage: playhead.transformMusician,
-            imageExists: { UIImage(named: $0) != nil })
-    }
-
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { _ in
             if playhead.isPaused {
@@ -954,7 +940,8 @@ private struct ChordTradingHUD: View {
     }
 
     private func capsule(label: String, fraction: Double?, isUser: Bool) -> some View {
-        let kind = TradingAvatarResolver.markerKind(isUserTurn: isUser, computer: computerKind)
+        let kind = TradingAvatarResolver.markerKind(isUserTurn: isUser,
+                                                    computer: playhead.computerKind)
         return HStack(spacing: 10) {
             ChordTradingAvatar(kind: kind, size: ChordTradingLayout.hudAvatarSize)
             VStack(alignment: .leading, spacing: 5) {
