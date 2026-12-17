@@ -48,24 +48,6 @@ final class LiveKeyStore: ObservableObject {
         .solo: [:], .piano: [:], .bass: [:]
     ]
 
-    /// [C2c-3b-S1.4] KEYS 可视化面板是否挂载可见。
-    /// 普通存储而非 @Published：可见性翻转本身不需要驱动键体重绘；
-    /// 仅由 LiveKeysPanel 的 onAppear/onDisappear 在主线程维护，供写入入口门控读取。
-    private(set) var visualActive: Bool = false
-
-    /// 由键盘叶子视图生命周期调用。仅在 DEBUG 降载启用、且“不可见→可见”时清一次，
-    /// 因为不可见期间的 on/off 已被丢弃，旧计数可能停在残留状态；清空后由后续音符重建。
-    /// DEBUG 开关关闭（A/B 旧行为）或 Release 下不额外 reset，保持历史行为。
-    func setVisualActive(_ active: Bool) {
-        guard active != visualActive else { return }
-        visualActive = active
-        #if DEBUG
-        if active, LiveKeyApplyPolicy.debugGateEnabled {
-            reset()
-        }
-        #endif
-    }
-
     func apply(pitch: UInt8, channel: UInt8, isNoteOn: Bool) {
         guard let track = LiveKeyTrack(channel: channel) else { return }
         var perKey = counts[track] ?? [:]

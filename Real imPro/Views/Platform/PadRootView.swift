@@ -3266,17 +3266,9 @@ struct PadRootView: View {
             let keyStore = keyStoreBox.store
             JazzMidiPlayer.shared.onKeyVisual = { [weak keyStore] pitch, channel, isOn in
                 Task { @MainActor in
-                    guard let store = keyStore else { return }
-                    #if DEBUG
-                    // [C2c-3b-S1.4] 键盘面板不可见时丢弃伴奏键灯，避免每拍写 @Published
-                    // 驱动 Pad 根视图失效；DEBUG 开关关闭时复现旧行为用于 A/B。Release 不门控。
-                    let gateOn = LiveKeyApplyPolicy.debugGateEnabled
-                    let active = store.visualActive
-                    let allow = LiveKeyApplyPolicy.allows(visualActive: active, gateEnabled: gateOn)
-                    ChordTradingProbe.keyVisualEvaluate(skipped: !allow, active: active, gate: gateOn)
-                    if !allow { return }
-                    #endif
-                    store.apply(pitch: pitch, channel: channel, isNoteOn: isOn)
+                    // [C2c-3b-S1.5a] PadRoot 不再因键灯 counts 订阅而整体刷新；
+                    // 键灯直接写入 store，由可见的键盘叶子视图自行观察。
+                    keyStore?.apply(pitch: pitch, channel: channel, isNoteOn: isOn)
                 }
             }
             JazzMidiPlayer.shared.onKeyVisualReset = { [weak keyStore] channel in

@@ -55,54 +55,11 @@ struct ChordChartView: View {
     /// 仅 Trading 且形状门通过时，由 cell GeometryReader 上报的小节 frame（grid 坐标空间）。
     @State private var tradingMeasureFrames: [Int: CGRect] = [:]
 
-    // [C2c-3b-S1.1] DEBUG-only 滚动曲线/锚点 A/B 选择；Release 不存储、不读取 c2c3b.spike.*。
-    #if DEBUG
-    @State private var spikeVariantRaw: String =
-        UserDefaults.standard.string(forKey: "c2c3b.spike.variant")
-        ?? ChordTradingScrollVariant.v0EaseInOut032.rawValue
-    @State private var spikeAnchorRaw: String =
-        UserDefaults.standard.string(forKey: "c2c3b.spike.anchor")
-        ?? ChordTradingScrollAnchor.center.rawValue
-    // [C2c-3b-S1.2] 列间隙连续化 DEBUG 开关；首次默认开，便于直接 A/B，可随时关回旧映射。
-    @State private var spikeGapFlow: Bool = {
-        let key = "c2c3b.spike.gapFlow"
-        return UserDefaults.standard.object(forKey: key) == nil
-            ? true : UserDefaults.standard.bool(forKey: key)
-    }()
-    // [C2c-3b-S1.4] 键盘不可见时键灯降载 DEBUG 开关；首次默认开，可关回复现旧行为。
-    @State private var spikeKeyGate: Bool = {
-        let key = "c2c3b.spike.keyGate"
-        return UserDefaults.standard.object(forKey: key) == nil
-            ? true : UserDefaults.standard.bool(forKey: key)
-    }()
-    #endif
-
-    /// 滚动变体：DEBUG 取人工选择（仅切换时写入，不重建策略状态）；Release 固定 v0。
-    private var scrollVariant: ChordTradingScrollVariant {
-        #if DEBUG
-        return ChordTradingScrollVariant(rawValue: spikeVariantRaw) ?? .v0EaseInOut032
-        #else
-        return .v0EaseInOut032
-        #endif
-    }
-
-    private var scrollAnchor: ChordTradingScrollAnchor {
-        #if DEBUG
-        return ChordTradingScrollAnchor(rawValue: spikeAnchorRaw) ?? .center
-        #else
-        return .center
-        #endif
-    }
-
-    /// [C2c-3b-S1.2] 列间隙连续化：DEBUG 取面板开关（切换后下一帧即时生效）；
-    /// Release 在真机验收拍板前固定旧行为（false），不读 c2c3b.spike.gapFlow。
-    private var gapFlowEnabled: Bool {
-        #if DEBUG
-        return spikeGapFlow
-        #else
-        return false
-        #endif
-    }
+    // [C2c-3b 定稿] S1.1 曲线/锚点 A/B 无显著差异，固定为验收默认；
+    // S1.2 列间隙连续化真机认可并转正，DEBUG/Release 均启用，调试开关与菜单已移除。
+    private var scrollVariant: ChordTradingScrollVariant { .v0EaseInOut032 }
+    private var scrollAnchor: ChordTradingScrollAnchor { .center }
+    private var gapFlowEnabled: Bool { true }
 
     /// Trading 形状门是否通过（不依赖高频 slot，只在配置/形状变化时计算）。
     private var tradingShapeValid: Bool {
@@ -245,50 +202,6 @@ struct ChordChartView: View {
             if let ph = tradingPlayhead {
                 ChordTradingHUD(playhead: ph)
             }
-        }
-        .overlay(alignment: .topTrailing) {
-            // [C2c-3b-S1.1] DEBUG-only 换行曲线/锚点 A/B 面板：独立浮层，不在 grid 几何内，
-            // 不改变 cell/coordinateSpace；仅人工切换时写 UserDefaults，下一次换行生效。
-            #if DEBUG
-            if tradingPlayhead != nil {
-                Menu {
-                    Picker("Scroll curve", selection: $spikeVariantRaw) {
-                        ForEach(ChordTradingScrollVariant.allCases, id: \.rawValue) { variant in
-                            Text(variant.debugLabel).tag(variant.rawValue)
-                        }
-                    }
-                    Picker("Anchor", selection: $spikeAnchorRaw) {
-                        ForEach(ChordTradingScrollAnchor.allCases, id: \.rawValue) { anchor in
-                            Text(anchor.debugLabel).tag(anchor.rawValue)
-                        }
-                    }
-                    Toggle("Gap flow (S1.2)", isOn: $spikeGapFlow)
-                    Toggle("Key gate (S1.4)", isOn: $spikeKeyGate)
-                } label: {
-                    Text("C2c3b")
-                        .font(.system(size: 10, weight: .semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Color.black.opacity(0.55))
-                        .foregroundColor(.white)
-                        .clipShape(Capsule())
-                }
-                .padding(.top, 6)
-                .padding(.trailing, 8)
-                .onChange(of: spikeVariantRaw) { newValue in
-                    UserDefaults.standard.set(newValue, forKey: "c2c3b.spike.variant")
-                }
-                .onChange(of: spikeAnchorRaw) { newValue in
-                    UserDefaults.standard.set(newValue, forKey: "c2c3b.spike.anchor")
-                }
-                .onChange(of: spikeGapFlow) { newValue in
-                    UserDefaults.standard.set(newValue, forKey: "c2c3b.spike.gapFlow")
-                }
-                .onChange(of: spikeKeyGate) { newValue in
-                    UserDefaults.standard.set(newValue, forKey: "c2c3b.spike.keyGate")
-                }
-            }
-            #endif
         }
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: 12))
