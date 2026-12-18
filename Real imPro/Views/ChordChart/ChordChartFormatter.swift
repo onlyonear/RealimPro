@@ -111,6 +111,88 @@ enum ChordChartFormatter {
         return (String(t[..<end]), String(t[end...]))
     }
 
+    // MARK: C4a 展示分段（根音变音号上标；视图渲染与文本度量共用同一分段）
+
+    /// 和弦串的最小排版段。role 决定字号/字重/baseline；后缀内部的 `#/b` 不单独成段。
+    struct DisplayRun: Equatable {
+        enum Role: String, Equatable {
+            case rootLetter       // 根音字母 A–G
+            case rootAccidental   // 根音变音号 #/b/♯/♭（仅根音段末尾）
+            case quality          // 性质后缀（含 ♯11/♭9/ø7 等，整体同字号）
+            case slash            // slash 分隔符 `/`
+            case bassLetter       // slash bass 字母
+            case bassAccidental   // bass 根音变音号
+            case bassQuality      // bass 自带后缀（少见，按 bass 字号渲染）
+            case plain            // NC / 无法拆分 / 空 body 兜底整串
+        }
+        let text: String
+        let role: Role
+    }
+
+    /// 把“已美化”的展示串拆成排版段。
+    /// - 先按第一个 `/` 拆 body/bass，再分别拆根音与后缀；
+    /// - 仅根音（与 bass 根音）末尾的单个变音号会成为 accidental 段；
+    ///   后缀中的 `#11`、`b9`、`m7b5` 等留在 quality/bassQuality 整段，不被上标化。
+    static func displayRuns(_ display: String) -> [DisplayRun] {
+        let (body, bassOpt) = splitSlash(display)
+        var runs: [DisplayRun] = []
+        appendBodyRuns(body, into: &runs)
+        if let bass = bassOpt {
+            runs.append(DisplayRun(text: "/", role: .slash))
+            appendBassRuns(bass, into: &runs)
+        }
+        return runs
+    }
+
+    private static func appendBodyRuns(_ body: String, into runs: inout [DisplayRun]) {
+        guard !body.isEmpty else { return }
+        guard let parts = splitRootSuffix(body) else {
+            // NC / 无法识别根音：整串按 plain（视图用根字号），不强行拆变音号。
+            runs.append(DisplayRun(text: body, role: .plain))
+            return
+        }
+        let root = splitRootAccidental(parts.root)
+        runs.append(DisplayRun(text: root.letter, role: .rootLetter))
+        if let accidental = root.accidental {
+            runs.append(DisplayRun(text: accidental, role: .rootAccidental))
+        }
+        if !parts.suffix.isEmpty {
+            runs.append(DisplayRun(text: parts.suffix, role: .quality))
+        }
+    }
+
+    private static func appendBassRuns(_ bass: String, into runs: inout [DisplayRun]) {
+        guard !bass.isEmpty else { return }
+        guard let parts = splitRootSuffix(bass) else {
+            runs.append(DisplayRun(text: bass, role: .plain))
+            return
+        }
+        let root = splitRootAccidental(parts.root)
+        runs.append(DisplayRun(text: root.letter, role: .bassLetter))
+        if let accidental = root.accidental {
+            runs.append(DisplayRun(text: accidental, role: .bassAccidental))
+        }
+        if !parts.suffix.isEmpty {
+            runs.append(DisplayRun(text: parts.suffix, role: .bassQuality))
+        }
+    }
+
+    /// 把 `splitRootSuffix` 得到的“根音段”（如 `C#`、`Eb`、`F♯`）拆成字母与末尾变音号。
+    /// 仅当去掉末尾 `#/b/♯/♭` 后首字符为 A–G 时成立；否则原样返回、accidental=nil。
+    /// 注意：后缀（`#11`/`b9`）不经过本函数，避免误伤延伸音变化号。
+    static func splitRootAccidental(_ root: String) -> (letter: String, accidental: String?) {
+        let t = root.trimmingCharacters(in: .whitespaces)
+        guard t.count >= 2, let last = t.last,
+              last == "#" || last == "b" || last == "♯" || last == "♭" else {
+            return (t, nil)
+        }
+        let letter = String(t.dropLast())
+        guard let first = letter.first, "ABCDEFG".contains(first) else {
+            return (t, nil)
+        }
+        return (letter, String(last))
+    }
+
     // MARK: 展示层 slash-aware 转调（TD-45-1 仅在展示侧绕开）
 
     static func transposeRootName(_ root: String, by semitones: Int, preferSharps: Bool) -> String? {

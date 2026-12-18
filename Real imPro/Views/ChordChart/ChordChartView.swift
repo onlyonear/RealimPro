@@ -399,8 +399,25 @@ private struct WeightedChordRow: View {
     /// C2a：当前播放高亮的可见 chord 下标。
     let highlightedIndex: Int?
 
-    private let hSpacing: CGFloat = 10
-    private let minChordWidth: CGFloat = 40
+    // [C4a] 间距随和弦数收紧；槽宽严格按权重归一，不再使用会把总宽抬出容器的 40pt 硬下限。
+    private var gap: CGFloat { ChordChartTextFit.gap(forChordCount: chords.count) }
+    /// chordCell 每侧水平内边距（与 chordCell 的 .padding(.horizontal, 2) 对齐，度量需扣除）。
+    private let cellHPadding: CGFloat = 2
+    /// 根音/bass 变音号相对各自字母字号的比例，以及上移量（按对应字号的 em 比例）。
+    private let accidentalRatio: CGFloat = 0.60
+    private let accidentalLiftEm: CGFloat = 0.24
+    /// 性质后缀轻微上提（em），贴近 iReal 角标层级。
+    private let qualityLiftEm: CGFloat = 0.06
+    /// slash 字号相对 bass 字号的比例。
+    private let slashRatioToBass: CGFloat = 0.78
+    /// [C4a.1] slash 与整个 bass 组相对主根音基线的下沉量（按 bass 字号 em），贴近 iReal 低音偏下排版。
+    private let bassSinkEm: CGFloat = 0.16
+    /// 同一小节统一缩放下限（38pt 根音最低约 19pt）。
+    private let minBarScale: CGFloat = 0.50
+    /// 字体度量与 SwiftUI 存在误差时的二次缩放安全网（相对已缩放字号）；正常数据不应触发。
+    private let safetyMinimumScaleFactor: CGFloat = 0.5
+    /// 上标上移后在 46pt 行高内预留的顶部内边距（不改变行高与外部几何）。
+    private let topInset: CGFloat = 1
     // 与 SheetMusicView 内联 JS 一致：Degrees 0.10、Key Sections 0.16。
     private let degreePaintAlpha: Double = 0.10
     private let ksPaintAlpha: Double = 0.16
@@ -410,6 +427,12 @@ private struct WeightedChordRow: View {
         GeometryReader { geo in
             let frames = layoutFrames(in: geo.size.width)
             let widths = frames.map(\.w)
+            // [C4a] 用与渲染一致的分段基准字体量自然宽，按本小节“最挤和弦”求统一缩放。
+            let naturals = chords.map { naturalTextWidth($0.display) }
+            let barScale = ChordChartTextFit.uniformScale(
+                availableWidths: widths.map { max(0, $0 - cellHPadding * 2) },
+                naturalWidths: naturals,
+                minScale: minBarScale)
 
             ZStack(alignment: .topLeading) {
                 // C1b-r1：Degrees(alpha 0.10) / Key Sections(alpha 0.16) 连续色带。
@@ -444,9 +467,9 @@ private struct WeightedChordRow: View {
                         .allowsHitTesting(false)
                 }
 
-                HStack(alignment: .top, spacing: hSpacing) {
+                HStack(alignment: .top, spacing: gap) {
                     ForEach(Array(chords.enumerated()), id: \.offset) { index, chord in
-                        chordCell(chord, index: index)
+                        chordCell(chord, index: index, scale: barScale)
                             .frame(width: widths[index], alignment: .leading)
                     }
                 }
@@ -455,21 +478,18 @@ private struct WeightedChordRow: View {
         .frame(height: contentHeight)
     }
 
-    /// 与 HStack 布局一致的累加帧（固定 width + hSpacing），供底层色块定位。
+    /// 与 HStack 布局一致的累加帧（严格归一槽宽 + gap），供底层色块/高亮定位。
     private func layoutFrames(in containerWidth: CGFloat) -> [(x: CGFloat, w: CGFloat)] {
-        let totalWeight = chords.reduce(0.0) { $0 + $1.weight }
-        let gaps = hSpacing * CGFloat(max(0, chords.count - 1))
-        let usable = max(0, containerWidth - gaps)
+        let widths = ChordChartTextFit.slotWidths(
+            weights: chords.map(\.weight),
+            containerWidth: containerWidth,
+            gap: gap)
 
         var frames: [(x: CGFloat, w: CGFloat)] = []
         var cursor: CGFloat = 0
-        for chord in chords {
-            let w = max(
-                minChordWidth,
-                usable * CGFloat(chord.weight / (totalWeight > 0 ? totalWeight : 1))
-            )
+        for w in widths {
             frames.append((cursor, w))
-            cursor += w + hSpacing
+            cursor += w + gap
         }
         return frames
     }
@@ -479,10 +499,10 @@ private struct WeightedChordRow: View {
         let last = chords.count - 1
         let left: CGFloat = (index == 0)
             ? leadingPaintInset + (bleedLeading ? columnBleed : 0)
-            : hSpacing / 2
+            : gap / 2
         let right: CGFloat = (index == last)
             ? trailingPaintInset + (bleedTrailing ? columnBleed : 0)
-            : hSpacing / 2
+            : gap / 2
         return (left, right)
     }
 
@@ -505,12 +525,19 @@ private struct WeightedChordRow: View {
     // MARK: 单个和弦：大字行 + 可选分析辅助行
 
     @ViewBuilder
-    private func chordCell(_ chord: ChordChartChord, index: Int) -> some View {
+    private func chordCell(_ chord: ChordChartChord, index: Int, scale: CGFloat) -> some View {
         let degree = degreeTag(at: index)
         let ks = ksTag(at: index)
 
+        // [C4a.1] 缩放后文本行盒变小，按实际行高在 rootRowHeight 内垂直居中；
+        // scale=1 时居中内边距小于 topInset，仍回退到 topInset，保持大和弦原顶部位置不变。
+        let scaledLineHeight = UIFont.systemFont(
+            ofSize: rootSize * scale, weight: .bold).lineHeight
+        let rootTopPad = max(topInset, (rootRowHeight - scaledLineHeight) / 2)
+
         VStack(alignment: .leading, spacing: accessorySpacing) {
-            chordText(chord.display)
+            chordText(chord.display, scale: scale)
+                .padding(.top, rootTopPad)
                 .frame(height: rootRowHeight, alignment: .top)
 
             if showsDegrees || showsKeySections {
@@ -565,33 +592,103 @@ private struct WeightedChordRow: View {
         return tags[index]
     }
 
-    /// 根音大字 + 性质后缀小字（角标式，基线对齐，贴近 iReal）；slash bass 用次大字。
-    private func chordText(_ display: String) -> Text {
-        let (body, bass) = ChordChartFormatter.splitSlash(display)
+    /// [C4a] 按 `ChordChartFormatter.displayRuns` 分段渲染：
+    /// 根音字母大、根音变音号小且上标、性质后缀小字轻上提、slash bass 次大；
+    /// 所有字号与 baseline 偏移统一乘本小节 `scale`（只缩不放）。
+    /// 最外层 lineLimit + minimumScaleFactor 仅作字体度量误差的安全网。
+    private func chordText(_ display: String, scale s: CGFloat) -> some View {
+        let runs = ChordChartFormatter.displayRuns(display)
 
-        var text: Text
-        if let parts = ChordChartFormatter.splitRootSuffix(body) {
-            text = Text(parts.root)
-                .font(.system(size: rootSize, weight: .bold))
-            if !parts.suffix.isEmpty {
-                text = text
-                    + Text(parts.suffix)
-                        .font(.system(size: qualitySize, weight: .semibold))
-            }
-        } else {
-            // NC / 无法拆分的 token：整体按根字号显示。
-            text = Text(body)
-                .font(.system(size: rootSize, weight: .bold))
+        var text = Text("")
+        for run in runs {
+            text = text + Text(run.text)
+                .font(font(for: run.role, scale: s))
+                .baselineOffset(baselineOffset(for: run.role, scale: s))
         }
 
-        if let bass = bass {
-            text = text
-                + Text("/")
-                    .font(.system(size: qualitySize, weight: .semibold))
-                + Text(bass)
-                    .font(.system(size: bassSize, weight: .bold))
-        }
         return text
+            .lineLimit(1)
+            .minimumScaleFactor(safetyMinimumScaleFactor)
+            .allowsTightening(true)
+    }
+
+    private func baseFontSize(for role: ChordChartFormatter.DisplayRun.Role) -> CGFloat {
+        switch role {
+        case .rootLetter, .plain:
+            return rootSize
+        case .rootAccidental:
+            return rootSize * accidentalRatio
+        case .quality:
+            return qualitySize
+        case .slash:
+            return bassSize * slashRatioToBass
+        case .bassLetter, .bassQuality:
+            return bassSize
+        case .bassAccidental:
+            return bassSize * accidentalRatio
+        }
+    }
+
+    private func fontWeight(for role: ChordChartFormatter.DisplayRun.Role) -> Font.Weight {
+        switch role {
+        case .quality:
+            return .semibold
+        case .slash:
+            return .medium
+        default:
+            return .bold
+        }
+    }
+
+    private func font(for role: ChordChartFormatter.DisplayRun.Role, scale s: CGFloat) -> Font {
+        .system(size: baseFontSize(for: role) * s, weight: fontWeight(for: role))
+    }
+
+    private func baselineOffset(for role: ChordChartFormatter.DisplayRun.Role,
+                                scale s: CGFloat) -> CGFloat {
+        switch role {
+        case .rootAccidental:
+            return rootSize * accidentalLiftEm * s
+        case .quality:
+            return rootSize * qualityLiftEm * s
+        // [C4a.1] slash 与整个 bass 组下沉到主基线之下；bass 变音号在下沉后的 bass 基线上再做上标。
+        case .slash, .bassLetter, .bassQuality:
+            return -bassSize * bassSinkEm * s
+        case .bassAccidental:
+            return bassSize * (accidentalLiftEm - bassSinkEm) * s
+        default:
+            return 0
+        }
+    }
+
+    /// 用与 `chordText` 完全一致的分段和基准字体度量自然宽度。
+    /// baselineOffset 只改变字形纵向位置，不影响文本宽度，故不参与度量。
+    /// 度量使用 scale=1 基准字号；缩放后宽度按线性 `natural * barScale` 估算。
+    private func naturalTextWidth(_ display: String) -> CGFloat {
+        let runs = ChordChartFormatter.displayRuns(display)
+        guard !runs.isEmpty else { return 0 }
+
+        let attributed = NSMutableAttributedString()
+        for run in runs {
+            let uiFont = UIFont.systemFont(
+                ofSize: baseFontSize(for: run.role),
+                weight: uiFontWeight(for: run.role))
+            attributed.append(NSAttributedString(
+                string: run.text,
+                attributes: [.font: uiFont]))
+        }
+        return ceil(attributed.size().width)
+    }
+
+    private func uiFontWeight(for role: ChordChartFormatter.DisplayRun.Role) -> UIFont.Weight {
+        switch role {
+        case .quality:
+            return .semibold
+        case .slash:
+            return .medium
+        default:
+            return .bold
+        }
     }
 }
 
