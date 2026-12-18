@@ -4467,13 +4467,29 @@ struct PadRootView: View {
         let pickup = SongMeasureMap.leadingPickupCount(s.measures)
         let counts = chart.measures.map { $0.chords.count }
         let ncSequences = chart.measures.map { $0.chords.map(\.isNC) }
+        // [C6a-r1] 仅 Classic 开启“零长度播放对齐”：内置数据存在同起点重复 startSlot
+        // 产生的 0 时长前缀和弦（如 G(0) -> C7(480)），播放器以 max(0,next-start) 处理，
+        // 零段不占发声时间；时间轴保留这些 onset（同起点高亮由二分落到末位和弦），
+        // 但不把它们误判为整曲不可用。导入曲/Jazz 仍走默认严格模式。
+        let allowsZeroSegments = selectedSongIsFromBuiltin
+        #if DEBUG
+        if allowsZeroSegments {
+            let zeroBars = s.measureDurations.enumerated().compactMap { idx, ds -> Int? in
+                ds.contains { $0 == 0 } ? (idx + 1) : nil
+            }
+            if !zeroBars.isEmpty {
+                print("[C2Follow] classic zero-duration aligned title=\(s.title) bars=\(zeroBars)")
+            }
+        }
+        #endif
         return ChordFollowTimelineBuilder.build(
             measures: s.measures,
             durations: s.measureDurations,
             timeSignature: s.timeSignature,
             pickupCount: pickup,
             chartVisibleCounts: counts,
-            chartNCSequences: ncSequences
+            chartNCSequences: ncSequences,
+            allowsZeroDurationSegments: allowsZeroSegments
         )
     }
 
@@ -4644,11 +4660,15 @@ struct PadRootView: View {
                             .task(id: selectedSong?.id) {
                                 // [C2a] 配置纯时间轴；转调不改 selectedSong.id，不会重建播放轴。
                                 guard let song = selectedSong else { return }
+                                // [C6a-r1] 仅 Classic 授权内置跟随门；时间轴仍不可用或撞
+                                // 反复/起播/计数会话门时，gate 依旧返回真实原因，不会硬亮。
+                                let isClassicLibrary = selectedSongIsFromBuiltin
                                 chordFollow.configure(
                                     songID: song.id,
-                                    isBuiltin: selectedSongIsFromBuiltin,
+                                    isBuiltin: isClassicLibrary,
                                     hasMixedTimeSignature: song.hasMixedTimeSignature,
-                                    build: chordFollowBuild(for: chart)
+                                    build: chordFollowBuild(for: chart),
+                                    allowsLibraryFollow: isClassicLibrary
                                 )
                                 // [C2c-2] chord 视图晚于 Trading 出现 / build 由 unavailable 变
                                 // success 时，在配置完成后补偿注入；onAppear 只负责可见性恢复，

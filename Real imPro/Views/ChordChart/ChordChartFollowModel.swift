@@ -50,6 +50,8 @@ final class ChordChartFollowModel: ObservableObject {
 
     private var songID: UUID?
     private var isBuiltin = false
+    /// [C6a-r1] 仅当 Pad 确认该内置分组已做零长度时间轴对齐时显式授权跟随；默认 false。
+    private var allowsLibraryFollow = false
     private var mixedTimeSignature = false
     private var build: ChordFollowBuildResult = .unavailable(.incompleteDurations, "not configured")
 
@@ -83,7 +85,8 @@ final class ChordChartFollowModel: ObservableObject {
     func configure(songID: UUID,
                    isBuiltin: Bool,
                    hasMixedTimeSignature: Bool,
-                   build: ChordFollowBuildResult) {
+                   build: ChordFollowBuildResult,
+                   allowsLibraryFollow: Bool = false) {
         // [C2a-r1] 仅在“已绑定过一首非空歌曲、且歌曲确实变化”时按切歌清空播放会话。
         // old == nil 是首次绑定（视图首次出现，或 Pad 切歌 onChange 已显式 reset 过）：
         // 此时不能再 reset，否则会：① stopPolling 与 onAppear(startPolling) 竞争把轮询停掉；
@@ -94,6 +97,7 @@ final class ChordChartFollowModel: ObservableObject {
             self.songID = songID
         }
         self.isBuiltin = isBuiltin
+        self.allowsLibraryFollow = allowsLibraryFollow
         self.mixedTimeSignature = hasMixedTimeSignature
         self.build = build
         evaluateStaticReasonLog()
@@ -221,6 +225,8 @@ final class ChordChartFollowModel: ObservableObject {
         // 表现为“在 chord 页直接点播放无高亮，切走再切回才恢复”。
         songID = newSongID
         descriptor = nil
+        // [C6a-r1] 授权随切歌复位，必须由新歌曲的 configure 重新显式授予。
+        allowsLibraryFollow = false
         transportPlaying = false
         transportPaused = false
         // [C2b-r1] 切歌复位 Trading 门控，避免 Coordinator 回调时序导致残留；
@@ -283,7 +289,8 @@ final class ChordChartFollowModel: ObservableObject {
             isBuiltin: isBuiltin,
             hasMixedTimeSignature: mixedTimeSignature,
             build: build,
-            descriptor: d
+            descriptor: d,
+            allowBuiltinLibraryFollow: allowsLibraryFollow
         )
         if let blocked {
             if unavailableReason != blocked {
@@ -443,7 +450,8 @@ final class ChordChartFollowModel: ObservableObject {
             isBuiltin: isBuiltin,
             hasMixedTimeSignature: mixedTimeSignature,
             build: build,
-            descriptor: descriptor
+            descriptor: descriptor,
+            allowBuiltinLibraryFollow: allowsLibraryFollow
         )
         if reason != lastLoggedReason {
             lastLoggedReason = reason

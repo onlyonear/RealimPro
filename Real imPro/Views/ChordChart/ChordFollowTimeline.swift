@@ -207,7 +207,10 @@ enum ChordFollowTimelineBuilder {
         timeSignature: String,
         pickupCount: Int,
         chartVisibleCounts: [Int]?,
-        chartNCSequences: [[Bool]]?
+        chartNCSequences: [[Bool]]?,
+        // [C6a-r1] 仅 Classic 播放对齐开启：允许与后一个和弦同起点的 0 时长段。
+        // 默认 false 保持 C2a 严格契约（导入曲/Jazz/Trading 行为不变）。
+        allowsZeroDurationSegments: Bool = false
     ) -> ChordFollowBuildResult {
 
         guard let barSlots = ChordFollowTimeline.slotsPerMeasure(timeSignature: timeSignature) else {
@@ -242,9 +245,17 @@ enum ChordFollowTimelineBuilder {
             for (ci, token) in row.enumerated() {
                 let startLocal = acc
                 let d = ds[ci]
-                guard d.isFinite, d > 0 else {
+                // 负数/非有限值在任何模式下都拒绝：负数意味着 startSlot 倒退，
+                // 会破坏 onset 单调与“最后一个 <= slot”二分前提（Classic 实测无此数据）。
+                guard d.isFinite, d >= 0 else {
                     return .unavailable(.incompleteDurations,
                                         "measure \(m) token \(ci): bad duration \(d)")
+                }
+                // [C6a-r1] 严格模式要求 >0；Classic 对齐模式允许同起点产生的 0 时长段，
+                // 其 tokenSlots=0、acc 不推进，onset/span 仍保留以维持 count/NC 身份。
+                if d == 0 && !allowsZeroDurationSegments {
+                    return .unavailable(.incompleteDurations,
+                                        "measure \(m) token \(ci): zero duration \(d)")
                 }
                 let tokenSlots = Int(d * 120.0)   // 截断，与播放器一致
                 acc += tokenSlots
@@ -314,10 +325,12 @@ enum ChordFollowGate {
         isBuiltin: Bool,
         hasMixedTimeSignature: Bool,
         build: ChordFollowBuildResult,
-        descriptor: ChordFollowDescriptor?
+        descriptor: ChordFollowDescriptor?,
+        // [C6a-r1] 默认 false：未显式完成时间轴对齐授权的内置曲维持 C2a 降级。
+        allowBuiltinLibraryFollow: Bool = false
     ) -> ChordFollowReason? {
 
-        if isBuiltin { return .builtinLibrary }
+        if isBuiltin && !allowBuiltinLibraryFollow { return .builtinLibrary }
         if hasMixedTimeSignature { return .mixedTimeSignature }
         if let reason = build.reason { return reason }
 
