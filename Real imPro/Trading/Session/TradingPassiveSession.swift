@@ -46,6 +46,8 @@ final class TradingPassiveSession: TradingSessionProtocol {
         var lstmModelName: String = "combination"
         /// Live Notation：用户段逐小节实时上屏（false = 段末一次性，对齐 Java）
         var liveNotation: Bool = false
+        /// [M3-a1] 卷帘伴奏镜像 token；nil=诊断/旧入口，快照继续被卷帘 token 门拒绝。
+        var mirrorToken: UUID? = nil
     }
 
     enum PassiveEngine {
@@ -69,7 +71,8 @@ final class TradingPassiveSession: TradingSessionProtocol {
     var onStateChange: ((TradingSession.State, Int, Double) -> Void)?
     var onUserPhrase: ((UserPhrase, [GeneratedMeasure]) -> Void)?
     var onUserNote: ((Int, Int, Double) -> Void)?
-    var onFinished: (() -> Void)?
+    /// 自然结束回调（主线程）；参数为 clock 停止前的末 slot。手动 stop 不回调。
+    var onFinished: ((Double) -> Void)?
 
     // MARK: - 内部
 
@@ -154,7 +157,8 @@ final class TradingPassiveSession: TradingSessionProtocol {
                                          bpm: self.config.bpm,
                                          style: self.config.style,
                                          startMeasure: 0,
-                                         externalAnchorNs: musicAnchor)
+                                         externalAnchorNs: musicAnchor,
+                                         mirrorToken: self.config.mirrorToken)
 
             // ③ 会话时钟
             self.clock.start(bpm: self.config.bpm, anchorNs: anchor, countInSlots: self.countInSlots)
@@ -562,10 +566,12 @@ final class TradingPassiveSession: TradingSessionProtocol {
 
     private func finish() {
         if state == .userTurn { finalizeUserTurn() }
+        // [M3-a2] 末 slot 在 clock.stop() 前取出（同 Active）。
+        let finalSlot = clock.currentSlot()
         teardown(finishCurrent: false)
         setState(.finished, turn: turnIndex, start: turnStart)
         let cb = onFinished
-        DispatchQueue.main.async { cb?() }
+        DispatchQueue.main.async { cb?(finalSlot) }
     }
 
     private func teardown(finishCurrent: Bool) {

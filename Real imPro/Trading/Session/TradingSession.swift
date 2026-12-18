@@ -66,6 +66,9 @@ final class TradingSession: TradingSessionProtocol {
         var liveNotation: Bool = false
         /// [M2-9] Modify 分支（nil=生产真随机；DEBUG 对拍注入 0/1/2/3）
         var modifyChoice: Int? = nil
+        /// [M3-a1] 卷帘伴奏镜像 token；nil=诊断/旧入口，快照继续被卷帘 token 门拒绝。
+        /// 生产路径由 TradingCoordinator 显式透传。
+        var mirrorToken: UUID? = nil
     }
 
     enum State: String {
@@ -107,8 +110,8 @@ final class TradingSession: TradingSessionProtocol {
     var onUserPhrase: ((UserPhrase, [GeneratedMeasure]) -> Void)?
     /// 用户轮内每收到一个 note-on（会话队列回调）：(音高, 力度, 本轮相对 slot)
     var onUserNote: ((Int, Int, Double) -> Void)?
-    /// 会话结束（主线程回调）
-    var onFinished: (() -> Void)?
+    /// 会话自然结束（主线程回调）；参数为 clock 停止前的末 slot。手动 stop 不回调。
+    var onFinished: ((Double) -> Void)?
 
     // MARK: - 内部
 
@@ -215,7 +218,8 @@ final class TradingSession: TradingSessionProtocol {
                                          bpm: self.config.bpm,
                                          style: self.config.style,
                                          startMeasure: 0,
-                                         externalAnchorNs: musicAnchor)
+                                         externalAnchorNs: musicAnchor,
+                                         mirrorToken: self.config.mirrorToken)
 
             // 2) 会话时钟：锚点取 click 起点，countInSlots 让 slot 0 正好落在乐队进来的那一刻
             self.clock.start(bpm: self.config.bpm, anchorNs: anchor, countInSlots: self.countInSlots)
@@ -709,10 +713,12 @@ final class TradingSession: TradingSessionProtocol {
 
     private func finish() {
         if state == .userTurn { finalizeUserTurn() }
+        // [M3-a2] 末 slot 必须在 teardown()->clock.stop() 之前取；stop 后 currentSlot() 归 0。
+        let finalSlot = clock.currentSlot()
         teardown(finishCurrent: false)
         setState(.finished, turn: turnIndex, start: turnStart)
         let cb = onFinished
-        DispatchQueue.main.async { cb?() }
+        DispatchQueue.main.async { cb?(finalSlot) }
     }
 
     private func teardown(finishCurrent: Bool) {

@@ -12,7 +12,11 @@ protocol TradingSessionProtocol: AnyObject {
     var onStateChange: ((TradingSession.State, Int, Double) -> Void)? { get set }
     var onUserPhrase: ((UserPhrase, [GeneratedMeasure]) -> Void)? { get set }
     var onUserNote: ((Int, Int, Double) -> Void)? { get set }
-    var onFinished: (() -> Void)? { get set }
+    /// 自然结束回调（主线程）。
+    /// - Parameter finalSlot: 结束瞬间、会话 clock 停止前读取的原始 slot（可能为 N 遍总长轴）；
+    ///   clock.stop() 后 currentSlot() 会归 0，故必须由结束路径在 stop 前取出带出。
+    ///   手动 stop() 不触发本回调。
+    var onFinished: ((Double) -> Void)? { get set }
 
     // input/monitor 可选，与 Active TradingSession.start 签名严格一致
     func start(roadmap: [GeneratedMeasure],

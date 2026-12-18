@@ -9,7 +9,8 @@ final class PianoRollStore: ObservableObject {
     @Published private(set) var timeline: PianoRollTimeline?
     @Published private(set) var activeSoloID: String?
     @Published private(set) var activeBackingIDs: Set<String> = []
-    @Published var visibleTracks: Set<PianoRollTrack> = [.piano, .bass]
+    // [M3-c] 默认 SOLO/PIANO/BASS 三轨全开；chip 可手动收窄，toggle 至少保留一轨。
+    @Published var visibleTracks: Set<PianoRollTrack> = [.solo, .piano, .bass]
     @Published var followPlayhead: Bool = true
     @Published private(set) var playheadSlot: Double = 0
     @Published private(set) var isPlaying: Bool = false
@@ -24,6 +25,20 @@ final class PianoRollStore: ObservableObject {
     private var soloNotes: [PianoRollNote] = []
     private var backingNotes: [PianoRollNote] = []
     private var chordMarkers: [PianoRollChordMarker] = []
+    /// [M3-a1] Trading 单遍镜像窗口 T（= 单遍 totalSlots）。
+    /// 非 nil 表示当前为 Trading 单遍代际：伴奏/和弦只截取第一遍；普通完整多遍轴为 nil。
+    private var tradingWindowSlots: Double?
+    /// [M3-a2] Trading 传输是否由独立会话时钟驱动。
+    /// true 期间：普通 Pad isPlaying/isPaused 裁决（resolveTransport）不得覆盖；
+    /// 播放头由 `tradingSlotProvider` 经单遍折叠供给；自然结束保留末位、手动停止才归零。
+    /// 普通 configureSolo / reset / 手动 stopTradingPlayback 关闭。
+    private(set) var isTradingTransport = false
+    /// [M3-a2] Trading 原始 slot 拉取出口（只读 Coordinator 桥，由 Pad 在每次 beginTrading 注入）。
+    /// 闭包不持有本次 session/token/window，只动态读取长生命周期 Coordinator 的当前会话时钟。
+    /// 返回 nil = 会话 clock 已停/拆除（结束末位由 finishTrading 显式写入，tick 不抢写 0）。
+    /// [M3-a2.1] 会话级绑定：beginTrading 必填注入；configureSolo/stopTradingPlayback/reset 摘除，
+    /// 下一次 beginTrading 重新注入，避免清空后缺源导致播放头钉在起始位。
+    var tradingSlotProvider: (() -> Double?)?
 
     // MARK: 配置（三活播放入口，同一实参 + 同一 token）
 
@@ -52,6 +67,12 @@ final class PianoRollStore: ObservableObject {
         // 新播放代际：旧伴奏/和弦作废，等待同一调用栈随后到达的 backing snapshot。
         self.backingNotes = []
         self.chordMarkers = []
+        // [M3-a1] 普通播放是完整（可能多遍）轴，不做 Trading 第一遍截取。
+        self.tradingWindowSlots = nil
+        // [M3-a2] 普通播放回到播放器 slot 与常规传输裁决；摘除当前 Trading 会话绑定（含时钟桥）。
+        // [M3-a2.1] provider 清空后由下一次 beginTrading 显式重注，此处不保留上一会话桥。
+        self.isTradingTransport = false
+        self.tradingSlotProvider = nil
 
         self.playheadSlot = 0
         self.activeSoloID = nil
@@ -77,8 +98,11 @@ final class PianoRollStore: ObservableObject {
         }
 
         if snapshot.slotsPerMeasure > 0 { spm = snapshot.slotsPerMeasure }
-        backingNotes = PianoRollMirrorBuilder.makeBacking(snapshot)
-        chordMarkers = PianoRollMirrorBuilder.makeChords(snapshot.segments)
+        // [M3-a1] Trading 单遍代际只镜像第一遍窗口；普通轴 window=nil 全量。
+        backingNotes = PianoRollMirrorBuilder.makeBacking(
+            snapshot, windowSlots: tradingWindowSlots)
+        chordMarkers = PianoRollMirrorBuilder.makeChords(
+            snapshot.segments, windowSlots: tradingWindowSlots)
         rebuildTimeline()
 
         #if DEBUG
@@ -98,6 +122,156 @@ final class PianoRollStore: ObservableObject {
             notes: soloNotes + backingNotes,
             chords: chordMarkers
         )
+    }
+
+    // MARK: - [M3-a1] Trading 单遍数据代际（不含时钟/传输状态，M3-a2 再接）
+
+    /// Trading 会话启动时建立单遍轴并绑定 mirror token。
+    /// - 与普通 `configureSolo` 的区别：Trading 伴奏是 N 遍复制数组，卷帘只镜像第一遍窗口，
+    ///   且 SOLO 会随每轮 overlay 经 `replaceTradingSoloMeasures` 原地替换，不能反复 configure。
+    /// - 本方法只建数据轴；不强制 `isPlaying=true`，播放头推进/暂停/结束语义由 M3-a2 接入。
+    func beginTrading(token: UUID,
+                      measures: [GeneratedMeasure],
+                      bpm: Double,
+                      slotProvider: @escaping () -> Double?) {
+        self.token = token
+        self.bpm = bpm
+
+        let firstSpm = measures.first?.slotsPerMeasure ?? 480
+        let built = PianoRollMirrorBuilder.makeSolo(
+            solo: measures, startIndex: 0, slotsPerMeasure: firstSpm)
+
+        self.startIndex = 0
+        self.spm = built.spm
+        self.measureCount = built.measureCount
+        self.totalSlots = built.totalSlots
+        self.soloNotes = built.notes
+
+        // 伴奏/和弦等待同一 token 的 backing 快照；清空上一代残留。
+        self.backingNotes = []
+        self.chordMarkers = []
+        self.tradingWindowSlots = Double(built.totalSlots)
+        // [M3-a2.1] 会话级只读时钟桥与 token/单遍 window 同批显式绑定（调用方须在 coordinator.start 前）。
+        // 必填参数保证 configureSolo/stop/reset 摘除旧桥后，每次 begin 都重新注入，杜绝缺源静默钉 0。
+        self.tradingSlotProvider = slotProvider
+        // [M3-a2] 进入 Trading 传输代际；运行/暂停态由 setTradingRunning/Paused 按
+        // Coordinator 生命周期写入，begin 本身不臆造播放态。
+        self.isTradingTransport = true
+
+        self.playheadSlot = 0
+        self.activeSoloID = nil
+        self.activeBackingIDs = []
+
+        rebuildTimeline()
+
+        #if DEBUG
+        print("[RollTrading] begin token=\(RollDiag.short(token)) bars=\(built.measureCount) spm=\(built.spm) total=\(built.totalSlots) bpm=\(bpm)")
+        #endif
+    }
+
+    /// 每轮 overlay / live notation / 遍间骨架更新时，只替换 SOLO 块。
+    ///
+    /// 全有或全无（r2 §2.5）：小节数、每小节 slotsPerMeasure 必须与锁定单遍结构一致，
+    /// 且当前处于 Trading 代际；任一不满足则整体拒绝、保留上一版完整 timeline，
+    /// 不清伴奏/和弦/播放头。通过时保留 token、伴奏、和弦标记、播放头与暂停状态。
+    func replaceTradingSoloMeasures(_ measures: [GeneratedMeasure]) {
+        guard let window = tradingWindowSlots, window > 0 else {
+            #if DEBUG
+            print("[RollTrading] replace REJECT reason=notTradingGeneration count=\(measures.count)")
+            #endif
+            return
+        }
+
+        let newSpm = measures.first?.slotsPerMeasure ?? 0
+        guard PianoRollTradingReplacementGate.allowed(
+            newCount: measures.count,
+            newSpm: newSpm,
+            lockedCount: measureCount,
+            lockedSpm: spm) else {
+            #if DEBUG
+            print("[RollTrading] replace REJECT reason=structureMismatch newCount=\(measures.count) lockedCount=\(measureCount) newSpm=\(newSpm) lockedSpm=\(spm)")
+            #endif
+            return
+        }
+
+        let built = PianoRollMirrorBuilder.makeSolo(
+            solo: measures, startIndex: 0, slotsPerMeasure: spm)
+        guard built.totalSlots == totalSlots else {
+            #if DEBUG
+            print("[RollTrading] replace REJECT reason=totalSlotsMismatch built=\(built.totalSlots) locked=\(totalSlots)")
+            #endif
+            return
+        }
+
+        soloNotes = built.notes
+        rebuildTimeline()
+    }
+
+    // MARK: - [M3-a2] Trading 传输/高亮/结束生命周期
+
+    /// 会话进入运行（Coordinator.isRunning true）：放行 tick 与 Panel 自动滚动门。
+    func setTradingRunning() {
+        guard isTradingTransport else { return }
+        isPaused = false
+        isPlaying = true
+    }
+
+    /// 暂停/恢复（Coordinator.isPaused 变化）：冻结播放头与活动高亮，不归零。
+    func setTradingPaused(_ paused: Bool) {
+        guard isTradingTransport else { return }
+        if paused {
+            isPaused = true
+            isPlaying = false
+        } else {
+            isPaused = false
+            isPlaying = true
+        }
+    }
+
+    /// Trading 逐音高亮独立入口（镜像 TradingDisplay.highlightedNoteId）。
+    /// - 空串（电脑回应段末回调 ""）只清活动 SOLO 块，**不**触发 endPlayback/resetHead；
+    /// - 非 `note-` 前缀（其它内部 id）忽略；Trading 代际外不写入，避免污染普通播放。
+    func setTradingHighlight(_ noteID: String) {
+        guard isTradingTransport else { return }
+        if noteID.isEmpty {
+            activeSoloID = nil
+            return
+        }
+        guard noteID.hasPrefix("note-") else { return }
+        activeSoloID = noteID
+    }
+
+    /// 自然奏完：停推进、清活动高亮，但把播放头保留在末位（不闪回第 0 小节）。
+    /// - Parameter finalRawSlot: 必须在会话 clock.stop() 前读取的原始 slot（多遍总长轴）。
+    /// - 传输代际保持，以挡住结束瞬间 Pad 普通 isPlaying=false 的 resolveTransport 归零；
+    ///   直到下一次 begin/configure/reset 或用户手动 stopTradingPlayback。
+    func finishTrading(finalRawSlot: Double) {
+        guard isTradingTransport else { return }
+        isPlaying = false
+        isPaused = false
+        activeSoloID = nil
+        activeBackingIDs = []
+        if let window = tradingWindowSlots, window > 0 {
+            playheadSlot = PianoRollTradingFold.finishedSlot(raw: finalRawSlot, window: window)
+        }
+
+        #if DEBUG
+        print("[RollTrading] finish raw=\(String(format: "%.1f", finalRawSlot)) head=\(String(format: "%.1f", playheadSlot))")
+        #endif
+    }
+
+    /// 手动停止 / 退出 Trading / 切组：按原逻辑停止跟随并把播放头归零；关闭 Trading 传输代际，
+    /// 并摘除本次会话时钟桥（下一次 beginTrading 显式重注）。
+    /// 静态块保留到下一次 begin/configure 或 reset。非 Trading 代际调用为 no-op（幂等）。
+    func stopTradingPlayback(resetHead: Bool = true) {
+        guard isTradingTransport else { return }
+        isTradingTransport = false
+        tradingSlotProvider = nil
+        isPlaying = false
+        isPaused = false
+        activeSoloID = nil
+        activeBackingIDs = []
+        if resetHead { playheadSlot = 0 }
     }
 
     // MARK: 播放回调
@@ -122,6 +296,10 @@ final class PianoRollStore: ObservableObject {
     /// - 暂停态按停止时 isPlaying 本就是 false，只有 isPaused 回落，isPlaying 边沿不触发。
     /// 延迟到状态提交后按最终值裁决，才能同时区分“恢复瞬态”和“暂停后停止”。
     func resolveTransport(playing: Bool, paused: Bool) {
+        // [M3-a2] Trading 会话期间 Pad 自身 isPlaying/isPaused 恒为 false（独立传输），
+        // 其 onChange 合并裁决不得把 Trading 播放头/高亮当普通曲终清掉。
+        // Trading 的暂停/结束/停止由 setTradingPaused/finishTrading/stopTradingPlayback 显式驱动。
+        guard !isTradingTransport else { return }
         if paused {
             // 暂停（Pad 通常同时把 isPlaying 置 false）：冻结播放头与活动高亮，不归零。
             isPaused = true
@@ -137,10 +315,28 @@ final class PianoRollStore: ObservableObject {
     }
 
     /// 30Hz 播放头推进。仅在播放且非暂停时由 View 调用。
+    /// - Parameter currentSlot: 普通链路来自 `JazzMidiPlayer.currentPlaybackSlot()`；
+    ///   Trading 传输代际忽略它，改读 `tradingSlotProvider` 的会话时钟并折叠进单遍窗口。
     func tick(currentSlot: Double) {
         guard isPlaying, !isPaused, let tl = timeline, tl.totalSlots > 0 else { return }
-        playheadSlot = min(max(0, currentSlot), Double(tl.totalSlots))
-        updateActiveBackingWindow(head: playheadSlot, timeline: tl)
+
+        let raw: Double
+        if isTradingTransport {
+            // clock 已停（自然结束/手动停止的拆除间隙）：不抢写 0，末位由 finish/stop 显式落定。
+            guard let sessionSlot = tradingSlotProvider?() else { return }
+            raw = sessionSlot
+        } else {
+            raw = currentSlot
+        }
+
+        let head: Double
+        if isTradingTransport, let window = tradingWindowSlots, window > 0 {
+            head = PianoRollTradingFold.runningSlot(raw: raw, window: window)
+        } else {
+            head = min(max(0, raw), Double(tl.totalSlots))
+        }
+        playheadSlot = head
+        updateActiveBackingWindow(head: head, timeline: tl)
     }
 
     /// 曲终/手动停止/点谱跳转：结束跟随、清活动高亮；resetHead 时播放头归零。
@@ -153,7 +349,7 @@ final class PianoRollStore: ObservableObject {
         if resetHead { playheadSlot = 0 }
     }
 
-    /// 切歌/离开：清空整轴与代际。
+    /// 切歌/离开：清空整轴、传输代际与会话时钟桥（下一次 beginTrading 显式重注）。
     func reset() {
         token = nil
         timeline = nil
@@ -163,6 +359,9 @@ final class PianoRollStore: ObservableObject {
         measureCount = 0
         totalSlots = 0
         startIndex = 0
+        tradingWindowSlots = nil
+        isTradingTransport = false
+        tradingSlotProvider = nil
         playheadSlot = 0
         activeSoloID = nil
         activeBackingIDs = []

@@ -541,7 +541,7 @@ final class TradingMIDIDebugProbe {
                 log("     M\(mi + 1) \(desc)")
             }
         }
-        s.onFinished = { log("  ✅ 会话结束") }
+        s.onFinished = { _ in log("  ✅ 会话结束") }
 
         session = s
         log("⏳ \(Int(readySeconds)) 秒后开始（先把乐器拿好）…")
@@ -596,7 +596,7 @@ final class TradingMIDIDebugProbe {
         s.onUserPhrase = { phrase, measures in
             log("  📝 收尾：\(phrase.rawNoteCount) 个音头 → \(measures.count) 小节，已推到五线谱")
         }
-        s.onFinished = { log("  ✅ 演示结束（谱面停留在最后一轮）") }
+        s.onFinished = { _ in log("  ✅ 演示结束（谱面停留在最后一轮）") }
 
         session = s
         log("⏳ \(Int(readySeconds)) 秒后开始（看屏幕上的五线谱）…")
@@ -660,7 +660,7 @@ final class TradingMIDIDebugProbe {
                 }
             }
         }
-        s.onFinished = { log("  ⏹ 会话结束") }
+        s.onFinished = { _ in log("  ⏹ 会话结束") }
 
         if input == nil { input = TradingMIDIInput() }
         _ = input?.start()
@@ -722,7 +722,7 @@ final class TradingMIDIDebugProbe {
                 }.joined(separator: " "))
             }
         }
-        s.onFinished = {
+        s.onFinished = { _ in
             log("  ⏹ 录音结束，1 秒后重新数拍回放")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 replayPass(captured)
@@ -819,7 +819,7 @@ final class TradingMIDIDebugProbe {
                 TradingPlayback.shared.play(measures: ms, bpm: cfg.bpm)
             }
         }
-        s.onFinished = { log("  ✅ 4 条全部完成，谱面停在最后一条") }
+        s.onFinished = { _ in log("  ✅ 4 条全部完成，谱面停在最后一条") }
 
         if input == nil { input = TradingMIDIInput() }
         _ = input?.start()
@@ -932,7 +932,7 @@ final class TradingMIDIDebugProbe {
                 }.joined(separator: " "))
             }
         }
-        s.onFinished = {
+        s.onFinished = { _ in
             log("  ⏹ 36 小节对话结束（A 方案：铺满 36 小节，用户收尾）")
             // [M2-8d] 累积谱客观核验：等主线程最后一次 overlay 排干后 dump
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
@@ -996,7 +996,7 @@ final class TradingMIDIDebugProbe {
         s.onUserPhrase = { phrase, ms in
             log("  📝 用户轮记谱：\(phrase.rawNoteCount) 音头 → \(ms.count) 小节")
         }
-        s.onFinished = {
+        s.onFinished = { _ in
             log("  ⏹ 36 小节对话结束（模式 \(mode)）")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 TradingMIDIDebugProbe.dumpTradingDisplay36(mode: mode)
@@ -1201,7 +1201,7 @@ final class TradingMIDIDebugProbe {
         _ = input?.start()
         let inj = TradingMIDILoopbackInjector(); _ = inj.start()
         input?.connectAllAvailableSources()
-        s.onFinished = {
+        s.onFinished = { _ in
             inj.stop()
             log("会话1 结束，2s 后启动会话2")
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { h3Phase2(readySeconds: readySeconds) }
@@ -1331,7 +1331,7 @@ final class TradingMIDIDebugProbe {
                 }
             }
         }
-        s.onFinished = { log("  ✅ 样本库结束（谱面停在最后一组）") }
+        s.onFinished = { _ in log("  ✅ 样本库结束（谱面停在最后一组）") }
 
         session = s
         log("⏳ \(Int(readySeconds)) 秒后开始：1 小节 click → 每组 4 小节（电脑轮静音）…")

@@ -3265,6 +3265,18 @@ struct PadRootView: View {
                     pianoRollStore?.applyBacking(snapshot)
                 }
             }
+            // [M3-a2.1] 卷帘 Trading 自然结束/手动停止事件桥（Coordinator 长生命周期，onAppear 幂等重设）。
+            // 播放时钟 provider 改为会话级注入：随 beginTrading(...) 与 rollToken/window 同批绑定，
+            // 不再在此 onAppear 一次性装配（旧桥被 configureSolo/stop/reset 清空后不重注，播放头钉 0）。
+            // 结束回调区分“自然结束保留末位”与“手动停止归零”。
+            let m3RollStore = pianoRollStore
+            let m3Coordinator = tradingCoordinator
+            m3Coordinator.onTradingNaturalFinish = { [weak m3RollStore] finalSlot in
+                m3RollStore?.finishTrading(finalRawSlot: finalSlot)
+            }
+            m3Coordinator.onTradingManualStop = { [weak m3RollStore] in
+                m3RollStore?.stopTradingPlayback(resetHead: true)
+            }
             // [M2-b LiveKeys] 播放器后台线程回调 → 仅跳主线程入 store；不在音频线程持锁/改 UI。
             // [C2c-3b-S1.5a] box.store 为稳定引用，先取局部常量再 weak 捕获，
             // 避免对计算属性使用捕获列表的语义歧义。
@@ -3612,6 +3624,9 @@ struct PadRootView: View {
                                 // [M2-10] 切组：停掉可能在跑的 Trading 会话，并清旧累积谱
                                 tradingCoordinator.stop()
                                 TradingDisplay.shared.clear()
+                                // [M3-a2] 离开 Trading 链路：运行中已由 manual 回调归零（幂等），
+                                // 自然结束态在此显式关闭 Trading 传输并归零播放头。
+                                pianoRollStore.stopTradingPlayback(resetHead: true)
                                 selectedAlgorithmGroup = grp
                                 // [P1.5a 20261009] 切换链路即把调音台 TRANSFORM 区全部状态复位为初始未选择态，
                                 //   避免「切到 Learning 后圆点置灰但仍点亮」的歧义：圆点关、✝ 星光关、乐手回 My、宽度回 Conservative
@@ -3954,6 +3969,8 @@ struct PadRootView: View {
                             if isTradingGroup {
                                 if tradingCoordinator.isRunning {
                                     tradingCoordinator.pause()
+                                    // [M3-a2] 冻结卷帘播放头/活动高亮（独立于 Pad isPlaying）。
+                                    pianoRollStore.setTradingPaused(true)
                                 } else {
                                     JazzMidiPlayer.shared.pause()
                                     isPaused = true
@@ -3972,6 +3989,8 @@ struct PadRootView: View {
                             if tradingCoordinator.isPaused {
                                 // 会话暂停 → 恢复会话
                                 tradingCoordinator.resume()
+                                // [M3-a2] 解冻卷帘，继续由会话时钟驱动。
+                                pianoRollStore.setTradingPaused(false)
                             } else if tradingCoordinator.isRunning {
                                 // 会话运行中（播放键此时本应禁用，兜底直接返回）
                                 return
@@ -4184,6 +4203,9 @@ struct PadRootView: View {
                             } else {
                                 JazzMidiPlayer.shared.stop()
                                 TradingDisplay.shared.clearHighlight()
+                                // [M3-a2] 自然结束后卷帘保留在末位；用户再点停止即按手动停止归零。
+                                // 非 Trading 代际为 no-op，普通回放仍由 isPlaying 裁决处理。
+                                pianoRollStore.stopTradingPlayback(resetHead: true)
                             }
                         } else {
                             JazzMidiPlayer.shared.stop()
@@ -4262,6 +4284,19 @@ struct PadRootView: View {
                     // [C2b-r1] 不再强制回五线谱：从 chord 发起 Trading 就留在 chord；
                     // Trading 轮询门控由 isRunning onChange -> setTradingActive 处理。
                     tradingCoordinator.repeatCount = repeatCount   // [Repeat] 启动前同步
+                    // [M3-a1] 卷帘 Trading 单遍数据代际：token 必须在播放器 backing 快照
+                    // （start 内同步触发 onBackingPrepared）之前绑定，否则被 applyBacking token 门拒绝。
+                    let rollToken = UUID()
+                    // [M3-a2.1] 会话时钟桥与 token 同批显式注入（在 coordinator.start 之前），
+                    // 避免 configureSolo/stop/reset 已清空旧桥导致 tick 缺源、播放头钉在起始位。
+                    let rollCoordinator = tradingCoordinator
+                    pianoRollStore.beginTrading(
+                        token: rollToken,
+                        measures: skeleton,
+                        bpm: Double(tempo),
+                        slotProvider: { [weak rollCoordinator] in
+                            rollCoordinator?.tradingTransportSlot()
+                        })
                     // [MET-1a] 进 Trading 前停 free 节拍器，避免与其 count-in 重叠。
                     metronome.stop()
                     // [MIDI Passthrough] 先同步关直通（同一主线程闭包），再开会话，杜绝重叠窗口双响
@@ -4270,7 +4305,8 @@ struct PadRootView: View {
                                              bpm: tempo,
                                              slotsPerBar: slotsPerBar,
                                              style: selectedStyle.rawValue,
-                                             chordFingerprint: chordFingerprint)
+                                             chordFingerprint: chordFingerprint,
+                                             mirrorToken: rollToken)
                     return
                 }
                 // [P2] 生成按钮付费门：Grammar 付费大师文法 或 Learning，未购拦截
@@ -4962,6 +4998,8 @@ struct PadRootView: View {
                     // [MET-1a] Trading 运行态双保险：启动动作处已停，这里覆盖其它置位路径。
                     if running {
                         metronome.stop()
+                        // [M3-a2] 卷帘进入 Trading 运行态：放行 tick 与自动滚动门（Panel 无需改）。
+                        pianoRollStore.setTradingRunning()
                         // [C2b-r1] Trading 走独立时间轴：门控 C2a 整曲轮询并清残留高亮。
                         chordFollow.setTradingActive(true)
                         // [C2c-2] config/fingerprint 已在 start 内 latch，注入逐和弦 provider；
@@ -4973,7 +5011,21 @@ struct PadRootView: View {
                         chordFollow.setTradingActive(false)
                         // [C2c-2] 显式移除 Trading provider；迟到的切歌 reset 清理幂等。
                         chordFollow.setTradingHighlight(nil)
+                        // [M3-a2] 不在此重置卷帘播放头：自然结束由 onTradingNaturalFinish 保留末位，
+                        // 手动 stop 由 onTradingManualStop 归零；此处只做与谱面无关的旁路恢复。
                     }
+                }
+                // [M3-a1] Trading 累积谱版本（reset/overlay/live notation/遍间 skeleton）→
+                // 只替换卷帘 SOLO 块，保留伴奏/和弦/播放头/token；clear() 发布 nil 时忽略。
+                .onChange(of: tradingDisplay.version) { _ in
+                    guard tradingCoordinator.isRunning,
+                          let measures = tradingDisplay.measures else { return }
+                    pianoRollStore.replaceTradingSoloMeasures(measures)
+                }
+                // [M3-a2] Trading 逐音高亮 → 卷帘 SOLO 活动块。段末/结束的空串只清活动音，
+                // 不触发普通 receiveRawNoteID 的 endPlayback/resetHead。
+                .onChange(of: tradingDisplay.highlightedNoteId) { noteID in
+                    pianoRollStore.setTradingHighlight(noteID)
                 }
                 // [MET-1a] App 进后台或被系统中断（inactive：来电/控制中心等）时停拍。
                 .onChange(of: metronomeScenePhase) { phase in

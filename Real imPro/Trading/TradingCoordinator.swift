@@ -50,6 +50,14 @@ final class TradingCoordinator: ObservableObject {
     /// [Repeat] 重复遍数（1–5，默认 1）；由 ContentView 在会话启动前同步
     @Published var repeatCount: Int = 1
 
+    // MARK: - [M3-a2] 卷帘传输生命周期桥（Pad 装配）
+
+    /// 自然奏完：带出 clock 停止前的末 slot，卷帘保留末位（不闪回 0）。
+    var onTradingNaturalFinish: ((Double) -> Void)?
+    /// 运行中手动 stop()（停止按钮/切组/切歌）：卷帘按手动停止归零。
+    /// 自然结束后的停止按钮因 isRunning 已 false 不经过 stop()，由 Pad 显式调卷帘停止。
+    var onTradingManualStop: (() -> Void)?
+
     /// MIDI 输入设备连接状态（UI 显示用）
     @Published private(set) var midiDeviceSummary: String = "No MIDI device"
 
@@ -70,7 +78,8 @@ final class TradingCoordinator: ObservableObject {
     ///   - bpm: 工具栏全局速度（启动时锁定）
     ///   - slotsPerBar: 每小节 slot（4/4=480，3/4=360）
     func start(roadmap: [GeneratedMeasure], bpm: Int, slotsPerBar: Int, style: String,
-               chordFingerprint: TradingRoadmapFingerprint? = nil) {
+               chordFingerprint: TradingRoadmapFingerprint? = nil,
+               mirrorToken: UUID? = nil) {
         guard !isRunning, !roadmap.isEmpty else { return }   // [fix157] 空 roadmap 不启动，杜绝空白卡死
 
         // [C2c-2] guard 通过后、创建 session 前递增会话 token；失败启动不消耗 token。
@@ -128,7 +137,8 @@ final class TradingCoordinator: ObservableObject {
                 responseMode: responseMode,
                 grammarFile: grammarFile,
                 transformMusician: transformMusician,
-                liveNotation: liveNotation)
+                liveNotation: liveNotation,
+                mirrorToken: mirrorToken)
             session = TradingSession(config: config)
         case .passive:
             let cfg = TradingPassiveSession.Config(
@@ -146,7 +156,8 @@ final class TradingCoordinator: ObservableObject {
                 transformMusician: transformMusician,
                 passiveEngine: passiveEngine,
                 lstmModelName: passiveLSTMModel,
-                liveNotation: liveNotation)
+                liveNotation: liveNotation,
+                mirrorToken: mirrorToken)
             session = TradingPassiveSession(config: cfg)
         }
 
@@ -154,8 +165,8 @@ final class TradingCoordinator: ObservableObject {
             self?.phase = newPhase
             self?.turnIndex = idx
         }
-        session.onFinished = { [weak self] in
-            self?.handleFinished()
+        session.onFinished = { [weak self] finalSlot in
+            self?.handleFinished(finalSlot: finalSlot)
         }
         session.start(roadmap: roadmap, input: input, monitor: monitor)
 
@@ -185,6 +196,8 @@ final class TradingCoordinator: ObservableObject {
         guard isRunning else { return }
         session?.stop()
         teardownLocal()
+        // [M3-a2] 通知卷帘这是手动停止：归零播放头（区别于自然结束保留末位）。
+        onTradingManualStop?()
         TradingDisplay.shared.clearHighlight()
     }
 
@@ -200,8 +213,9 @@ final class TradingCoordinator: ObservableObject {
 
     // MARK: 私有
 
-    /// 自然结束：保留累积谱面，只复位运行状态。
-    private func handleFinished() {
+    /// 自然结束：先把末 slot 交给卷帘保留末位，再复位 Coordinator 运行状态与累积谱。
+    private func handleFinished(finalSlot: Double) {
+        onTradingNaturalFinish?(finalSlot)
         teardownLocal()
     }
 
