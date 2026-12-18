@@ -4133,6 +4133,13 @@ struct PadRootView: View {
                             // [PianoRoll M1] 镜像实际送入播放器的整段数组（worker 多遍/复制 N 遍均天然对齐），同 start/token。
                             let rollToken = UUID()
                             let rollStart = max(0, min(startMeasureIndex, max(0, playSolo.count - 1)))
+                            // [C7-r1] 起播网格证据：每小节等长且起点前缀累计 slots 与 k*barSlots 一致，
+                            // 才允许非 0 起播做固定偏移；barSlots 与 latchChordFollow 内拍号口径一致。
+                            let seekBarSlots = ChordFollowTimeline.slotsPerMeasure(
+                                timeSignature: selectedSong?.timeSignature ?? "") ?? 480
+                            let seekGridAligned = playSolo.allSatisfy { $0.slotsPerMeasure == seekBarSlots }
+                            let seekPrefixSlots = playSolo.prefix(rollStart)
+                                .reduce(0) { $0 + $1.slotsPerMeasure }
                             pianoRollStore.configureSolo(solo: playSolo, startIndex: rollStart, bpm: Double(tempo), token: rollToken)
                             JazzMidiPlayer.shared.playWithAccompaniment(
                                 solo: playSolo,   // [方案19] 播放跟随当前显示源（原旋律/即兴）
@@ -4146,7 +4153,9 @@ struct PadRootView: View {
                             isPaused = false
                             // [C2a] 多遍复制后 playSolo.count 大于单遍，门控会保守降级为不跟随。
                             latchChordFollow(start: rollStart, playedCount: playSolo.count,
-                                             passes: max(1, repeatCount), source: .normalRepeat)
+                                             passes: max(1, repeatCount), source: .normalRepeat,
+                                             playbackGridAligned: seekGridAligned,
+                                             prefixStartSlot: seekPrefixSlots)
                         }
                     }) {
                         Image(systemName: transportAudible ? "pause.fill" : "play.fill")
@@ -4498,7 +4507,10 @@ struct PadRootView: View {
     private func latchChordFollow(start: Int,
                                   playedCount: Int,
                                   passes: Int,
-                                  source: ChordFollowDescriptor.Source) {
+                                  source: ChordFollowDescriptor.Source,
+                                  // [C7-r1] 仅普通单遍播放传入真实播放网格证据；ending/热重载传 nil 不授权 seek。
+                                  playbackGridAligned: Bool? = nil,
+                                  prefixStartSlot: Int? = nil) {
         guard let s = selectedSong else { return }
         let barSlots = ChordFollowTimeline.slotsPerMeasure(timeSignature: s.timeSignature) ?? 480
         // [C6b] 仅“整曲等长线性重复 + 0 起播 + normalRepeat + 曲式已物化”授权周期折叠；
@@ -4513,6 +4525,35 @@ struct PadRootView: View {
             repeatsNotExpanded: s.repeatsNotExpanded,
             navigationNotExpanded: s.navigationNotExpanded
         )
+        // [C7-r1] 非 0 起播偏移授权：仅普通单遍、且调用方提供真实播放网格证据时才可能成功。
+        // pickup（开头无和弦占位小节）只记录：是否真的发生数组跳过/短小节位移，由 count/前缀 slots/等长网格裁决。
+        let pickupCount = SongMeasureMap.leadingPickupCount(s.measures)
+        var originalMappingLinear = true
+        var mapIdentityLog = "na"
+        if showOriginalMelody {
+            // 仅 Original 源校验 raw↔展开映射恒等；Solo 走 generatedSolo 线性数组，不套用该映射。
+            if let mmap = measureMap(for: s) {
+                let isIdentity = mmap.count == s.measures.count
+                    && mmap.enumerated().allSatisfy { $0.element == $0.offset }
+                originalMappingLinear = isIdentity
+                mapIdentityLog = isIdentity ? "identity" : "expanded"
+            } else {
+                mapIdentityLog = "none"
+            }
+        }
+        let seek = ChordSeekMapper.makeOffset(
+            startMeasure: start,
+            source: source,
+            passes: passes,
+            playedMeasureCount: playedCount,
+            chartMeasureCount: s.measures.count,
+            barSlots: barSlots,
+            playbackGridAligned: playbackGridAligned ?? false,
+            prefixStartSlot: prefixStartSlot ?? -1,
+            originalMappingLinear: originalMappingLinear,
+            repeatsNotExpanded: s.repeatsNotExpanded,
+            navigationNotExpanded: s.navigationNotExpanded
+        )
         #if DEBUG
         if let loop {
             print("[C2Follow] loop-allow passes=\(loop.passes) measures=\(loop.loopMeasures) " +
@@ -4522,6 +4563,23 @@ struct PadRootView: View {
                   "played=\(playedCount) expected=\(passes * s.measures.count) passes=\(passes) " +
                   "repeatsExpanded=\(!s.repeatsNotExpanded) " +
                   "navigationExpanded=\(!s.navigationNotExpanded)")
+        }
+        #endif
+        #if DEBUG
+        if start != 0 {
+            let gridLog = playbackGridAligned.map { $0 ? "1" : "0" } ?? "na"
+            let prefixLog = prefixStartSlot.map { String($0) } ?? "na"
+            if let seek {
+                print("[C2Follow] seek-allow start=\(seek.startMeasure) slot=\(seek.startSlot) " +
+                      "rem=\(seek.remainingMeasures) source=\(source.rawValue) " +
+                      "pickup=\(pickupCount) map=\(mapIdentityLog)")
+            } else {
+                print("[C2Follow] seek-deny source=\(source.rawValue) start=\(start) passes=\(passes) " +
+                      "played=\(playedCount) chart=\(s.measures.count) bar=\(barSlots) " +
+                      "gridAligned=\(gridLog) prefix=\(prefixLog) pickup=\(pickupCount) " +
+                      "map=\(mapIdentityLog) repeatsExpanded=\(!s.repeatsNotExpanded) " +
+                      "navigationExpanded=\(!s.navigationNotExpanded)")
+            }
         }
         #endif
         let sessionID = JazzMidiPlayer.shared.playbackClockSnapshot().sessionID
@@ -4535,7 +4593,8 @@ struct PadRootView: View {
             isTrading: tradingCoordinator.isRunning,
             barSlots: barSlots,
             source: source,
-            loop: loop
+            loop: loop,
+            seek: seek
         ))
         chordFollow.setTransport(playing: true, paused: false)
         // [C2a-r1] 播放发生在 chord 页时幂等兜底启动轮询，覆盖 onAppear/configure 时序边界；

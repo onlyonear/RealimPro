@@ -56,6 +56,8 @@ struct ChordFollowDescriptor: Equatable {
     var source: Source
     /// [C6b] 经 Pad 构造 + Gate 交叉校验的“整曲等长线性重复”布局；nil 时走 C2a 保守多遍门。
     var loop: ChordFollowLoop? = nil
+    /// [C7-r1] 单遍非 0 起播的“相对时钟→全曲网格”平移布局；与 loop 互斥，nil 维持 C2a 行为。
+    var seek: ChordSeekOffset? = nil
 }
 
 // MARK: - C6b 多遍重复周期映射（纯函数）
@@ -164,6 +166,88 @@ enum ChordRepeatMapper {
     static func isPassWrap(previousPass: Int?, currentPass: Int) -> Bool {
         guard let previousPass else { return false }
         return currentPass > previousPass
+    }
+}
+
+// MARK: - C7 非 0 起播 / 点谱 seek 偏移映射（纯函数）
+
+/// 单遍线性“从 startMeasure 起播”的时钟平移布局。
+/// 播放器会话 slot 从起播点相对 0 累计（buildChordSegments/旋律 Task 均以 startIndex 后 j=0 起），
+/// 查询全曲 chord timeline 前需加 `startSlot = startMeasure * barSlots`。
+struct ChordSeekOffset: Equatable {
+    let startMeasure: Int
+    let startSlot: Int
+    /// 播放器本次实际剩余小节数（chartMeasureCount - startMeasure）。
+    let remainingMeasures: Int
+}
+
+enum ChordSeekMapper {
+
+    /// Pad 侧授权。网格证据（每小节等长、起点前缀 slots 和）与 Original 映射线性由调用方计算，
+    /// 本层不依赖 JazzSong/GeneratedMeasure，保持纯 Foundation 可进离线 harness。
+    static func makeOffset(
+        startMeasure: Int,
+        source: ChordFollowDescriptor.Source,
+        passes: Int,
+        playedMeasureCount: Int,
+        chartMeasureCount: Int,
+        barSlots: Int,
+        playbackGridAligned: Bool,
+        prefixStartSlot: Int,
+        originalMappingLinear: Bool,
+        repeatsNotExpanded: Bool,
+        navigationNotExpanded: Bool
+    ) -> ChordSeekOffset? {
+        guard source == .normalRepeat,
+              passes == 1,
+              chartMeasureCount > 0,
+              barSlots > 0,
+              startMeasure > 0,
+              startMeasure < chartMeasureCount,
+              playedMeasureCount == chartMeasureCount,
+              playbackGridAligned,
+              prefixStartSlot == startMeasure * barSlots,
+              originalMappingLinear,
+              !repeatsNotExpanded,
+              !navigationNotExpanded else {
+            return nil
+        }
+        return ChordSeekOffset(
+            startMeasure: startMeasure,
+            startSlot: startMeasure * barSlots,
+            remainingMeasures: chartMeasureCount - startMeasure)
+    }
+
+    /// Gate 侧交叉校验：descriptor.seek 必须与会话入参、已构建 timeline 数值一致。
+    static func isValidOffset(
+        _ offset: ChordSeekOffset?,
+        descriptor d: ChordFollowDescriptor,
+        timeline: ChordFollowTimeline
+    ) -> Bool {
+        guard let offset else { return false }
+        return d.source == .normalRepeat
+            && d.repeatPasses == 1
+            && d.startMeasure > 0
+            && offset.startMeasure == d.startMeasure
+            && offset.startSlot == d.startMeasure * d.barSlots
+            && offset.startSlot == d.startMeasure * timeline.barSlots
+            && offset.remainingMeasures == d.chartMeasureCount - d.startMeasure
+            && d.playedMeasureCount == d.chartMeasureCount
+            && d.chartMeasureCount == timeline.measureCount
+            && d.barSlots == timeline.barSlots
+            && offset.startSlot >= 0
+            && offset.startSlot < timeline.totalSlots
+    }
+
+    /// 播放器相对 slot → 全曲网格 slot；尾部超调 clamp 到 totalSlots，不回绕到曲首。
+    static func absoluteSlot(relativeSlot rawSlot: Double,
+                             startSlot: Int,
+                             totalSlots: Int) -> Double {
+        let r = max(0.0, rawSlot.isFinite ? rawSlot : 0.0)
+        let base = Double(max(0, startSlot))
+        let total = Double(max(0, totalSlots))
+        guard total > 0 else { return base + r }
+        return min(total, base + r)
     }
 }
 
@@ -449,11 +533,14 @@ enum ChordFollowGate {
         guard let d = descriptor else { return nil }   // 尚无播放会话：静默不跟随
 
         if d.isTrading { return .tradingSession }
-        if d.startMeasure != 0 { return .nonZeroStartMeasure }
 
         // [C6b] 仅当 loop 与会话/timeline 精确一致时，才把“物理复制多遍 + 播放数大于谱面”
         // 视为可周期折叠；无效/不支持的多遍布局继续走下面的 C2a 保守门。
         let loopValid = ChordRepeatMapper.isValidLoop(d.loop, descriptor: d, timeline: timeline)
+        // [C7-r1] 单遍非 0 起播：仅当偏移布局通过交叉校验时放行，否则维持 C2a 保守门。
+        let seekValid = ChordSeekMapper.isValidOffset(d.seek, descriptor: d, timeline: timeline)
+
+        if d.startMeasure != 0 && !seekValid { return .nonZeroStartMeasure }
 
         if d.repeatPasses > 1 && !loopValid { return .repeatedPlayback }
         if d.playedMeasureCount != d.chartMeasureCount && !loopValid {

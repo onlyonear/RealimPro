@@ -127,7 +127,8 @@ final class ChordChartFollowModel: ObservableObject {
             "start=\(descriptor.startMeasure) played=\(descriptor.playedMeasureCount) " +
             "chart=\(descriptor.chartMeasureCount) passes=\(descriptor.repeatPasses) " +
             "trading=\(descriptor.isTrading) bar=\(descriptor.barSlots) " +
-            "loop=\(descriptor.loop.map { "\($0.passes)x\($0.loopMeasures)m/\($0.loopSlots)s" } ?? "-")")
+            "loop=\(descriptor.loop.map { "\($0.passes)x\($0.loopMeasures)m/\($0.loopSlots)s" } ?? "-") " +
+            "seek=\(descriptor.seek.map { "\($0.startMeasure)m+\($0.startSlot)s/rem\($0.remainingMeasures)" } ?? "-")")
         evaluateStaticReasonLog()
     }
 
@@ -326,6 +327,14 @@ final class ChordChartFollowModel: ObservableObject {
                 passes: loop.passes)
             loopPhase = phase
             clockSlot = phase.timelineSlot
+        } else if let seek = d.seek,
+                  ChordSeekMapper.isValidOffset(seek, descriptor: d, timeline: timeline) {
+            // [C7-r1] 单遍非 0 起播：把相对起播点的时钟平移到全曲网格；
+            // 与 loop 互斥，且不触碰 C6b 的 lastLoopPassIndex/wrap 滚动状态。
+            clockSlot = ChordSeekMapper.absoluteSlot(
+                relativeSlot: snap.slot,
+                startSlot: seek.startSlot,
+                totalSlots: timeline.totalSlots)
         }
 
         let decision = ChordFollowClock.decide(
