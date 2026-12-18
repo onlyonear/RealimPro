@@ -4513,20 +4513,8 @@ struct PadRootView: View {
                                   prefixStartSlot: Int? = nil) {
         guard let s = selectedSong else { return }
         let barSlots = ChordFollowTimeline.slotsPerMeasure(timeSignature: s.timeSignature) ?? 480
-        // [C6b] 仅“整曲等长线性重复 + 0 起播 + normalRepeat + 曲式已物化”授权周期折叠；
-        // 非 0 起播/ending/未展开反复导航/数量不符一律 nil，Gate 维持保守多遍降级。
-        let loop = ChordRepeatMapper.makeLoop(
-            passes: passes,
-            startMeasure: start,
-            source: source,
-            playedMeasureCount: playedCount,
-            chartMeasureCount: s.measures.count,
-            barSlots: barSlots,
-            repeatsNotExpanded: s.repeatsNotExpanded,
-            navigationNotExpanded: s.navigationNotExpanded
-        )
-        // [C7-r1] 非 0 起播偏移授权：仅普通单遍、且调用方提供真实播放网格证据时才可能成功。
-        // pickup（开头无和弦占位小节）只记录：是否真的发生数组跳过/短小节位移，由 count/前缀 slots/等长网格裁决。
+        // pickup（开头无和弦占位小节）仅诊断：是否真的发生数组跳过/短小节位移，
+        // 由 count/前缀 slots/等长网格裁决（C7-r1 R2），不按 pickup 标签一刀切拒绝。
         let pickupCount = SongMeasureMap.leadingPickupCount(s.measures)
         var originalMappingLinear = true
         var mapIdentityLog = "na"
@@ -4541,6 +4529,23 @@ struct PadRootView: View {
                 mapIdentityLog = "none"
             }
         }
+        // [C6b] 0 起播“整曲等长线性重复 + normalRepeat + 曲式已物化”授权周期折叠；
+        // [C6b.2] k>0 多遍（截断首遍）额外要求等长网格/前缀 slots/Original 线性证据。
+        // ending/热重载/未展开反复导航/数量不符/证据缺失一律 nil，Gate 维持保守降级。
+        let loop = ChordRepeatMapper.makeLoop(
+            passes: passes,
+            startMeasure: start,
+            source: source,
+            playedMeasureCount: playedCount,
+            chartMeasureCount: s.measures.count,
+            barSlots: barSlots,
+            repeatsNotExpanded: s.repeatsNotExpanded,
+            navigationNotExpanded: s.navigationNotExpanded,
+            playbackGridAligned: playbackGridAligned,
+            prefixStartSlot: prefixStartSlot,
+            originalMappingLinear: originalMappingLinear
+        )
+        // [C7-r1] 非 0 起播单遍偏移授权（passes==1）；多遍非 0 起播由上面的 loop 起始相位承载。
         let seek = ChordSeekMapper.makeOffset(
             startMeasure: start,
             source: source,
@@ -4555,25 +4560,26 @@ struct PadRootView: View {
             navigationNotExpanded: s.navigationNotExpanded
         )
         #if DEBUG
+        let gridLog = playbackGridAligned.map { $0 ? "1" : "0" } ?? "na"
+        let prefixLog = prefixStartSlot.map { String($0) } ?? "na"
         if let loop {
             print("[C2Follow] loop-allow passes=\(loop.passes) measures=\(loop.loopMeasures) " +
-                  "slots=\(loop.loopSlots) source=\(source.rawValue) start=\(start)")
+                  "slots=\(loop.loopSlots) start=\(loop.startMeasure) startSlot=\(loop.startSlot) " +
+                  "source=\(source.rawValue)")
         } else if passes > 1 {
             print("[C2Follow] loop-deny source=\(source.rawValue) start=\(start) " +
                   "played=\(playedCount) expected=\(passes * s.measures.count) passes=\(passes) " +
+                  "gridAligned=\(gridLog) prefix=\(prefixLog) map=\(mapIdentityLog) " +
                   "repeatsExpanded=\(!s.repeatsNotExpanded) " +
                   "navigationExpanded=\(!s.navigationNotExpanded)")
         }
-        #endif
-        #if DEBUG
         if start != 0 {
-            let gridLog = playbackGridAligned.map { $0 ? "1" : "0" } ?? "na"
-            let prefixLog = prefixStartSlot.map { String($0) } ?? "na"
             if let seek {
                 print("[C2Follow] seek-allow start=\(seek.startMeasure) slot=\(seek.startSlot) " +
                       "rem=\(seek.remainingMeasures) source=\(source.rawValue) " +
                       "pickup=\(pickupCount) map=\(mapIdentityLog)")
-            } else {
+            } else if loop == nil {
+                // 多遍非 0 起播若已由 loop 起始相位授权，不再打 seek-deny（seek 按设计仅单遍）。
                 print("[C2Follow] seek-deny source=\(source.rawValue) start=\(start) passes=\(passes) " +
                       "played=\(playedCount) chart=\(s.measures.count) bar=\(barSlots) " +
                       "gridAligned=\(gridLog) prefix=\(prefixLog) pickup=\(pickupCount) " +

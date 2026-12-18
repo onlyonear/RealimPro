@@ -68,6 +68,9 @@ struct ChordFollowLoop: Equatable {
     let loopMeasures: Int
     /// 单遍整小节网格总 slot（== timeline.totalSlots）。
     let loopSlots: Int
+    /// [C6b.2] 截断首遍起点（第一遍从该小节播到结尾）；0 即 C6b 原语义。
+    var startMeasure: Int = 0
+    var startSlot: Int = 0
 }
 
 /// 单调累计播放 slot 在多遍周期中的相位。
@@ -107,22 +110,39 @@ enum ChordRepeatMapper {
         chartMeasureCount: Int,
         barSlots: Int,
         repeatsNotExpanded: Bool,
-        navigationNotExpanded: Bool
+        navigationNotExpanded: Bool,
+        // [C6b.2] 仅 startMeasure > 0（截断首遍）时强制要求的真实播放证据；
+        // k=0 的已验收 C6b 路径保持原授权条件，不额外收紧。
+        playbackGridAligned: Bool? = nil,
+        prefixStartSlot: Int? = nil,
+        originalMappingLinear: Bool? = nil
     ) -> ChordFollowLoop? {
         guard source == .normalRepeat,
-              startMeasure == 0,
               passes >= 2,
               chartMeasureCount > 0,
               barSlots > 0,
+              startMeasure >= 0,
+              startMeasure < chartMeasureCount,
               playedMeasureCount == passes * chartMeasureCount,
               !repeatsNotExpanded,
               !navigationNotExpanded else {
             return nil
         }
+        if startMeasure > 0 {
+            // 非 0 起播多遍：等长播放网格 + 起点前缀累计 slots + Original 线性映射，
+            // 任一缺失/不符都不授权，避免按错误偏移高亮。
+            guard playbackGridAligned == true,
+                  prefixStartSlot == startMeasure * barSlots,
+                  originalMappingLinear == true else {
+                return nil
+            }
+        }
         return ChordFollowLoop(
             passes: passes,
             loopMeasures: chartMeasureCount,
-            loopSlots: chartMeasureCount * barSlots)
+            loopSlots: chartMeasureCount * barSlots,
+            startMeasure: startMeasure,
+            startSlot: startMeasure * barSlots)
     }
 
     /// Gate 侧交叉校验：不信任单一来源，descriptor.loop 必须与会话入参、已构建 timeline 完全一致。
@@ -135,7 +155,11 @@ enum ChordRepeatMapper {
         return loop.passes >= 2
             && loop.passes == d.repeatPasses
             && d.source == .normalRepeat
-            && d.startMeasure == 0
+            && loop.startMeasure == d.startMeasure
+            && loop.startMeasure >= 0
+            && loop.startMeasure < loop.loopMeasures
+            && loop.startSlot == d.startMeasure * d.barSlots
+            && loop.startSlot == d.startMeasure * timeline.barSlots
             && loop.loopMeasures == d.chartMeasureCount
             && loop.loopMeasures == timeline.measureCount
             && loop.loopSlots == timeline.totalSlots
@@ -166,6 +190,13 @@ enum ChordRepeatMapper {
     static func isPassWrap(previousPass: Int?, currentPass: Int) -> Bool {
         guard let previousPass else { return false }
         return currentPass > previousPass
+    }
+
+    /// [C6b.2] 非 0 起播：把播放器相对起播点的单调 slot 平移到 N 份复制网格。
+    /// 不在此按单遍 totalSlots 截断；末遍超调由 `phase` 的 `.finished` 分支 clamp 到末遍尾部。
+    static func globalSlot(relativeSlot rawSlot: Double, startSlot: Int) -> Double {
+        let r = max(0.0, rawSlot.isFinite ? rawSlot : 0.0)
+        return Double(max(0, startSlot)) + r
     }
 }
 
@@ -540,7 +571,8 @@ enum ChordFollowGate {
         // [C7-r1] 单遍非 0 起播：仅当偏移布局通过交叉校验时放行，否则维持 C2a 保守门。
         let seekValid = ChordSeekMapper.isValidOffset(d.seek, descriptor: d, timeline: timeline)
 
-        if d.startMeasure != 0 && !seekValid { return .nonZeroStartMeasure }
+        // [C6b.2] 多遍非 0 起播由“带起始相位的有效 loop”承载，loopValid 时不再按 nonZero 拦截。
+        if d.startMeasure != 0 && !seekValid && !loopValid { return .nonZeroStartMeasure }
 
         if d.repeatPasses > 1 && !loopValid { return .repeatedPlayback }
         if d.playedMeasureCount != d.chartMeasureCount && !loopValid {

@@ -127,7 +127,7 @@ final class ChordChartFollowModel: ObservableObject {
             "start=\(descriptor.startMeasure) played=\(descriptor.playedMeasureCount) " +
             "chart=\(descriptor.chartMeasureCount) passes=\(descriptor.repeatPasses) " +
             "trading=\(descriptor.isTrading) bar=\(descriptor.barSlots) " +
-            "loop=\(descriptor.loop.map { "\($0.passes)x\($0.loopMeasures)m/\($0.loopSlots)s" } ?? "-") " +
+            "loop=\(descriptor.loop.map { "\($0.passes)x\($0.loopMeasures)m/\($0.loopSlots)s@\($0.startMeasure)m+\($0.startSlot)s" } ?? "-") " +
             "seek=\(descriptor.seek.map { "\($0.startMeasure)m+\($0.startSlot)s/rem\($0.remainingMeasures)" } ?? "-")")
         evaluateStaticReasonLog()
     }
@@ -321,8 +321,13 @@ final class ChordChartFollowModel: ObservableObject {
         var loopPhase: ChordRepeatPhase?
         if let loop = d.loop,
            ChordRepeatMapper.isValidLoop(loop, descriptor: d, timeline: timeline) {
+            // [C6b.2] 非 0 起播多遍：时钟相对起播点，先平移 startSlot 到 N 份复制网格，
+            // 再复用 C6b 取模/末遍 clamp；startSlot=0（C6b）时与原路径逐位等价。
+            let global = ChordRepeatMapper.globalSlot(
+                relativeSlot: snap.slot,
+                startSlot: loop.startSlot)
             let phase = ChordRepeatMapper.phase(
-                globalSlot: snap.slot,
+                globalSlot: global,
                 loopSlots: loop.loopSlots,
                 passes: loop.passes)
             loopPhase = phase
