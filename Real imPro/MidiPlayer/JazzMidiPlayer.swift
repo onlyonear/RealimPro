@@ -26,7 +26,9 @@ class JazzMidiPlayer {
 
     // [专题13] Solo 主音色当前 program/bank（实际音色的真相记录，初值 Tenor Sax 与现状一致）。
     // switchSoloInstrument 全部 load 成功后才更新；enableMonitor 后挂时读这三个值，不再硬编码 66。
-    private var currentSoloProgram: UInt8 = 66
+    // [C13-Restore] 初值与冷启动裁决同源（Soloist 开关/Grammar/Tenor），不再硬编码 66；
+    // setupAudioEngine 首次 load 与 monitor 后挂均读此值。
+    private var currentSoloProgram: UInt8 = SoloInstrumentStartup.initialInstrument().program
     private var currentBankMSB: UInt8 = 121
     private var currentBankLSB: UInt8 = 0
     // [专题13] sf2 URL 提升为成员属性，setup/switch/enableMonitor 共用，避免重复 Bundle 解析。
@@ -114,7 +116,8 @@ class JazzMidiPlayer {
         if let bankURL = soundBankURL {
             do {
                 //dprint("🎵 开始加载 ChoriumRevA SoundFont 音色库...")
-                try sampler.loadSoundBankInstrument(at: bankURL, program: 66, bankMSB: 121, bankLSB: 0)
+                // [C13-Restore] 用启动裁决音色首次加载，避免先按 Tenor(66) load 再二次切换。
+                try sampler.loadSoundBankInstrument(at: bankURL, program: currentSoloProgram, bankMSB: 121, bankLSB: 0)
                 //dprint("✅ 旋律音色 (Tenor Sax) 加载成功！")
                 
                 try bassSampler.loadSoundBankInstrument(at: bankURL, program: 32, bankMSB: 121, bankLSB: 0)

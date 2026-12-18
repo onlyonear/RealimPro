@@ -1031,10 +1031,13 @@ struct PhoneRootView: View {
     // MARK: - 🎵 算法分组 & 选择（顶部栏专用）
     // [旧码封存 P2] @State private var selectedAlgorithmGroup: ImproAlgorithmGroup = .basic
     @State private var selectedAlgorithmGroup: ImproAlgorithmGroup = .grammar   // [P2] 默认 Grammar；下一行 selectedAlgorithm 默认 .chordExercise 即第一个免费基础语法
-    @State private var selectedAlgorithm: ImproAlgorithmType = .chordExercise
+    // [C13-Restore] Grammar 选择跨启动恢复（仅 Grammar 算法；非法/Learning 回退 Chord+App）。
+    @State private var selectedAlgorithm: ImproAlgorithmType =
+        SoloInstrumentStartup.storedGrammarAlgorithm() ?? .chordExercise
     // [专题13] Solo 主音色唯一真相源（默认 Tenor Sax 与现状一致）。
     // 手动下拉与两个 Grammar File 自动联动都只改这个值；onChange 单一执行点负责切换采样器。
-    @State private var soloInstrument: SoloInstrument = .tenorSax
+    // [C13-Restore] 冷启动按 Soloist 开关 → Grammar 大师 → Tenor 同源裁决；运行时仍由 onChange 切换。
+    @State private var soloInstrument: SoloInstrument = SoloInstrumentStartup.initialInstrument()
     // Soloist 大师选择（与 ModeSettingsCard 同一 AppStorage，可被 onChange 监听以联动乐器）
     @AppStorage(SoloistResourceDirectory.selectedResourceKey)
     private var selectedSoloistResource = SoloistResourceDirectory.defaultResource
@@ -1042,7 +1045,9 @@ struct PhoneRootView: View {
     @AppStorage(FaithfulSettings.enabledKey) private var useSoloistEnabled = false
     // [P2.1 20261009] 各链路算法选中记忆槽（Learning⇄Grammar 往返保留各自选中）：
     //   Grammar 槽默认第一个免费基础语法；Learning 槽默认 Combination；Guide 组无算法列表不记忆。
-    @State private var lastGrammarAlgorithm: ImproAlgorithmType = .chordExercise
+    // [C13-Restore] Grammar 分槽与启动恢复值一致，首次切组往返不丢。
+    @State private var lastGrammarAlgorithm: ImproAlgorithmType =
+        SoloInstrumentStartup.storedGrammarAlgorithm() ?? .chordExercise
     @State private var lastLearningAlgorithm: ImproAlgorithmType = .combination
     // [旧码封存 P1 20261009] @State private var selectedGuidePreset: GuideLinePreset = .smooth  // Guide 组四档线条
     // [P1] 四预设废弃 → 三参数自由组合 + 可参数化音域；出厂值逐参数=旧 Smooth（0/"1"/240/60/79）
@@ -4011,6 +4016,11 @@ struct PhoneRootView: View {
                 // 自动联动①：Grammar 卡 Grammar File（selectedAlgorithm）→ 覆盖 soloInstrument。
                 .onChange(of: selectedAlgorithm) { algo in
                     soloInstrument = algo.soloInstrument
+                    // [C13-Restore] 仅记忆 Grammar 算法（无 IO 谓词排除 Learning）；所有选中落地入口都经此回调。
+                    if SoloInstrumentStartup.isPersistableGrammar(algo) {
+                        UserDefaults.standard.set(algo.rawValue,
+                                                  forKey: SoloInstrumentStartup.grammarAlgorithmKey)
+                    }
                 }
                 // 自动联动②：Trading 卡 Grammar File（grammarFile 文件名）→ 反查算法 → 覆盖。
                 .onChange(of: tradingCoordinator.grammarFile) { file in
