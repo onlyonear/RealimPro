@@ -15,7 +15,12 @@ struct PadRootView: View {
     // [Repeat] 普通三链路重复播放状态；@State 不持久化，每次重启 App 回归 1X
     @State private var repeatCount: Int = 1
     // [PianoRoll M1] iPad 卷帘（独立模块；不参与生成/播放决策）
-    @StateObject private var pianoRollStore = PianoRollStore()
+    // [M3-b1a] 对齐 keyStoreBox：用非 Observable 的 PianoRollStoreBox 持有，卷帘播放期
+    // 播放头/活动高亮发布只刷新卷帘叶子，不再经 @StateObject 唤醒庞大 Pad body。
+    // 事件闭包/onChange/按钮/视图传参统一使用下方同名计算属性，调用点不改名。
+    @State private var pianoRollBox = PianoRollStoreBox()
+    /// 仅在事件闭包、onChange、按钮动作、视图传参中读取；不要在 Pad body 直接读其 @Published 字段。
+    private var pianoRollStore: PianoRollStore { pianoRollBox.store }
     // [M2-b LiveKeys] 真实 88 键三轨亮灯；页面级常开，切 Keys/Roll 不丢长音计数。
     // [C2c-3b-S1.5a] 用“非 ObservableObject”的 box 持有键灯 store：PadRootView 不再以
     // @StateObject 订阅高频 counts，键灯发布只刷新键盘叶子；事件/onChange 仍用 liveKeyStore。

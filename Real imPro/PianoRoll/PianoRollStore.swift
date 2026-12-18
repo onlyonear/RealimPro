@@ -8,7 +8,8 @@ final class PianoRollStore: ObservableObject {
 
     @Published private(set) var timeline: PianoRollTimeline?
     @Published private(set) var activeSoloID: String?
-    @Published private(set) var activeBackingIDs: Set<String> = []
+    // [M3-b1b] 伴奏活动 id 不再逐帧发布为 @Published Set；由动态叶子按显示头即时派生
+    // （PianoRollActiveNotes.backingIDs），避免每帧唤醒 Store 观察者与静态层。
     // [M3-c] 默认 SOLO/PIANO/BASS 三轨全开；chip 可手动收窄，toggle 至少保留一轨。
     @Published var visibleTracks: Set<PianoRollTrack> = [.solo, .piano, .bass]
     @Published var followPlayhead: Bool = true
@@ -76,7 +77,6 @@ final class PianoRollStore: ObservableObject {
 
         self.playheadSlot = 0
         self.activeSoloID = nil
-        self.activeBackingIDs = []
         self.isPlaying = true
         self.isPaused = false
 
@@ -160,7 +160,6 @@ final class PianoRollStore: ObservableObject {
 
         self.playheadSlot = 0
         self.activeSoloID = nil
-        self.activeBackingIDs = []
 
         rebuildTimeline()
 
@@ -220,6 +219,9 @@ final class PianoRollStore: ObservableObject {
     func setTradingPaused(_ paused: Bool) {
         guard isTradingTransport else { return }
         if paused {
+            // [M3-b1a] 翻转前提交会话时钟冻结位；若 provider 已在拆除间隙为 nil，
+            // commit 返回 false 并保留最后 committed 位，不写 0。
+            commitCurrentHead()
             isPaused = true
             isPlaying = false
         } else {
@@ -250,7 +252,6 @@ final class PianoRollStore: ObservableObject {
         isPlaying = false
         isPaused = false
         activeSoloID = nil
-        activeBackingIDs = []
         if let window = tradingWindowSlots, window > 0 {
             playheadSlot = PianoRollTradingFold.finishedSlot(raw: finalRawSlot, window: window)
         }
@@ -270,7 +271,6 @@ final class PianoRollStore: ObservableObject {
         isPlaying = false
         isPaused = false
         activeSoloID = nil
-        activeBackingIDs = []
         if resetHead { playheadSlot = 0 }
     }
 
@@ -302,6 +302,9 @@ final class PianoRollStore: ObservableObject {
         guard !isTradingTransport else { return }
         if paused {
             // 暂停（Pad 通常同时把 isPlaying 置 false）：冻结播放头与活动高亮，不归零。
+            // [M3-b1a] 翻转前从播放器提交冻结 slot（暂停时 currentPlaybackSlot 为冻结位置），
+            // 供暂停后切轨/缩放/切走再回与后续显示层定位；重复 paused 回调写同值，幂等。
+            commitCurrentHead()
             isPaused = true
             isPlaying = false
         } else if playing {
@@ -314,29 +317,32 @@ final class PianoRollStore: ObservableObject {
         }
     }
 
-    /// 30Hz 播放头推进。仅在播放且非暂停时由 View 调用。
-    /// - Parameter currentSlot: 普通链路来自 `JazzMidiPlayer.currentPlaybackSlot()`；
-    ///   Trading 传输代际忽略它，改读 `tradingSlotProvider` 的会话时钟并折叠进单遍窗口。
-    func tick(currentSlot: Double) {
-        guard isPlaying, !isPaused, let tl = timeline, tl.totalSlots > 0 else { return }
+    // [M3-b1b] 旧 30Hz `tick(currentSlot:)` 已移除：播放期显示头改由
+    // `PianoRollPlayheadLayer` 的 TimelineView 按屏幕刷新经 `currentTransportHead()` 拉取，
+    // 不再逐帧写 `playheadSlot`/发布伴奏集合。`playheadSlot` 仅作为 committed 权威位，
+    // 由起播、暂停 commit、自然结束 finish、手动停止/end/reset 等边沿写入。
 
-        let raw: Double
-        if isTradingTransport {
-            // clock 已停（自然结束/手动停止的拆除间隙）：不抢写 0，末位由 finish/stop 显式落定。
-            guard let sessionSlot = tradingSlotProvider?() else { return }
-            raw = sessionSlot
-        } else {
-            raw = currentSlot
-        }
+    /// [M3-b1a] 不看播放门控的当前传输头：暂停冻结提交与 FOLLOW 即时取样共用。
+    /// - Parameter normalSlot: 普通链路由轮询注入的播放器 slot；传 nil 时直接读播放器单例。
+    /// - Returns: 折叠/clamp 后的位置；无有效时间轴或 Trading 拆除缺源时为 nil（调用方保留旧位）。
+    func currentTransportHead(normalSlot: Double? = nil) -> Double? {
+        guard let tl = timeline, tl.totalSlots > 0 else { return nil }
+        let normal = normalSlot ?? JazzMidiPlayer.shared.currentPlaybackSlot()
+        return PianoRollHeadResolver.resolve(
+            isTrading: isTradingTransport,
+            rawNormal: normal,
+            tradingRaw: isTradingTransport ? tradingSlotProvider?() : nil,
+            tradingWindow: tradingWindowSlots,
+            totalSlots: tl.totalSlots)
+    }
 
-        let head: Double
-        if isTradingTransport, let window = tradingWindowSlots, window > 0 {
-            head = PianoRollTradingFold.runningSlot(raw: raw, window: window)
-        } else {
-            head = min(max(0, raw), Double(tl.totalSlots))
-        }
+    /// [M3-b1a] 暂停/失活瞬间把时钟冻结位提交为权威静态 `playheadSlot`。
+    /// - Returns: 是否成功取到并写入；Trading 缺源/无轴时返回 false 且不覆盖旧值（不写 0）。
+    @discardableResult
+    func commitCurrentHead(normalSlot: Double? = nil) -> Bool {
+        guard let head = currentTransportHead(normalSlot: normalSlot) else { return false }
         playheadSlot = head
-        updateActiveBackingWindow(head: head, timeline: tl)
+        return true
     }
 
     /// 曲终/手动停止/点谱跳转：结束跟随、清活动高亮；resetHead 时播放头归零。
@@ -345,7 +351,6 @@ final class PianoRollStore: ObservableObject {
         isPlaying = false
         isPaused = false
         activeSoloID = nil
-        activeBackingIDs = []
         if resetHead { playheadSlot = 0 }
     }
 
@@ -364,7 +369,6 @@ final class PianoRollStore: ObservableObject {
         tradingSlotProvider = nil
         playheadSlot = 0
         activeSoloID = nil
-        activeBackingIDs = []
         isPlaying = false
         isPaused = false
     }
@@ -379,25 +383,9 @@ final class PianoRollStore: ObservableObject {
         } else {
             visibleTracks.insert(track)
         }
-        activeBackingIDs = []
     }
 
     func setFollow(_ on: Bool) { followPlayhead = on }
-
-    // MARK: 伴奏时间窗高亮（近似，非音频事件）
-
-    private func updateActiveBackingWindow(head: Double, timeline: PianoRollTimeline) {
-        var ids = Set<String>()
-        ids.reserveCapacity(8)
-        for note in timeline.notes {
-            guard note.track == .piano || note.track == .bass,
-                  visibleTracks.contains(note.track) else { continue }
-            if note.startSlot <= head, head < note.startSlot + note.durationSlots {
-                ids.insert(note.id)
-            }
-        }
-        activeBackingIDs = ids
-    }
 }
 
 #if DEBUG

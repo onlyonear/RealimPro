@@ -4,12 +4,13 @@ import Combine
 /// 卷帘页：顶部工具条 + 固定键盘 + 水平滚动时间轴。高度由 Container 约束（与调音台一致）。
 struct PianoRollPanel: View {
     @ObservedObject var store: PianoRollStore
+    // [M3-d1] 用 let 持有共享键灯 Store：Panel 主体不随按键刷新，
+    // 仅下传给 PianoRollKeyboardLiveLayer 叶子自行观察。
+    let keyStore: LiveKeyStore
     let onClose: () -> Void
 
     @State private var beatWidth: CGFloat = 26
     @State private var followPulse: Int = 0
-
-    private let timer = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,11 +27,6 @@ struct PianoRollPanel: View {
                 .shadow(color: Color.black.opacity(0.06), radius: 15, x: 0, y: 8)
         )
         .clipped()
-        .onReceive(timer) { _ in
-            // 播放头只读轮询；store.tick 内部再做 isPlaying/!isPaused 门控与 clamp。
-            let slot = JazzMidiPlayer.shared.currentPlaybackSlot()
-            store.tick(currentSlot: slot)
-        }
     }
 
     // MARK: 工具条
@@ -140,19 +136,34 @@ struct PianoRollPanel: View {
             )
 
             HStack(spacing: 0) {
-                PianoRollKeyboardView(layout: realLayout)
+                // [M3-d1] 静态键盘底图 + 实时按键高亮叶子（共享 LiveKeyStore）。
+                ZStack {
+                    PianoRollKeyboardView(layout: realLayout)
+                    PianoRollKeyboardLiveLayer(keyStore: keyStore, layout: realLayout)
+                }
 
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: true) {
                         ZStack(alignment: .topLeading) {
-                            PianoRollCanvasView(
+                            // [M3-b1b] 静态层仅依赖 timeline/layout/可见轨，Equatable 跳过播放期重绘。
+                            PianoRollStaticCanvas(
+                                timeline: tl,
+                                layout: realLayout,
+                                visibleTracks: store.visibleTracks
+                            )
+                            .equatable()
+
+                            // 动态层：播放头 + 活动高亮，TimelineView 按显示帧拉取，不逐帧发布 Store。
+                            PianoRollPlayheadLayer(
+                                store: store,
                                 timeline: tl,
                                 layout: realLayout,
                                 visibleTracks: store.visibleTracks,
-                                playheadSlot: store.playheadSlot,
-                                activeSoloID: store.activeSoloID,
-                                activeBackingIDs: store.activeBackingIDs
+                                onBarEdge: { bar, liveHead in
+                                    handleBarEdge(bar, liveHead: liveHead, proxy: proxy)
+                                }
                             )
+                            .allowsHitTesting(false)
 
                             // 小节锚点（自动跟随），透明且不拦截点击。
                             HStack(spacing: 0) {
@@ -168,19 +179,13 @@ struct PianoRollPanel: View {
                             .allowsHitTesting(false)
                         }
                     }
-                    .onChange(of: currentBar(spm: tl.slotsPerMeasure)) { bar in
-                        #if DEBUG
-                        // [M2-a2] 偏移 preference 裁剪已移除；此处仅保留小节/播放头/跟随状态探针。
-                        print("[RollDiag] ui bar=\(bar) head=\(String(format: "%.1f", store.playheadSlot)) contentW=\(String(format: "%.0f", realLayout.contentWidth)) follow=\(store.followPlayhead) playing=\(store.isPlaying) paused=\(store.isPaused)")
-                        #endif
-                        guard store.followPlayhead, store.isPlaying, !store.isPaused else { return }
-                        withAnimation(.linear(duration: 0.12)) {
-                            proxy.scrollTo("roll-bar-\(max(0, bar))", anchor: .leading)
-                        }
-                    }
                     .onChange(of: followPulse) { _ in
-                        // [PianoRoll M1-r1] FOLLOW 重新打开且小节未变时也主动定位一次。
-                        let bar = max(0, currentBar(spm: tl.slotsPerMeasure))
+                        // [PianoRoll M1-r1] FOLLOW 重新打开时主动定位一次。
+                        // [M3-b1b] 播放中 playheadSlot 不再逐帧提交，必须走同一实时采样口，
+                        // 否则会滚回起播/上一提交位（外审 §3.3）。0.15s 动画保持不变。
+                        let head = store.currentTransportHead() ?? store.playheadSlot
+                        let bar = max(0, PianoRollHeadResolver.bar(
+                            slot: head, slotsPerMeasure: tl.slotsPerMeasure))
                         withAnimation(.linear(duration: 0.15)) {
                             proxy.scrollTo("roll-bar-\(bar)", anchor: .leading)
                         }
@@ -192,9 +197,17 @@ struct PianoRollPanel: View {
         .padding(.bottom, 8)
     }
 
-    private func currentBar(spm: Int) -> Int {
-        guard spm > 0 else { return 0 }
-        return Int(store.playheadSlot / Double(spm))
+    /// [M3-b1b] 动态层 bar 变化事件入口：保留原小节跟随门控与 0.12s 线性动画。
+    /// bar 由显示帧实时 head 换算；Trading fold 回绕（末小节→0）也是变化，正常触发。
+    private func handleBarEdge(_ bar: Int, liveHead: Double, proxy: ScrollViewProxy) {
+        #if DEBUG
+        // [M3-b1b] head 取动态层当帧实时值；播放中 store.playheadSlot 是 committed 位、不逐帧更新。
+        print("[RollDiag] ui bar=\(bar) head=\(String(format: "%.1f", liveHead)) committed=\(String(format: "%.1f", store.playheadSlot)) follow=\(store.followPlayhead) playing=\(store.isPlaying) paused=\(store.isPaused)")
+        #endif
+        guard store.followPlayhead, store.isPlaying, !store.isPaused else { return }
+        withAnimation(.linear(duration: 0.12)) {
+            proxy.scrollTo("roll-bar-\(max(0, bar))", anchor: .leading)
+        }
     }
 
     private func trackColor(_ track: PianoRollTrack) -> Color {

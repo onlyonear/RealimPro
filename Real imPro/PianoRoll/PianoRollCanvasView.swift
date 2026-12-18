@@ -1,25 +1,22 @@
 import SwiftUI
 
-/// 主时间网格 Canvas（不含固定键盘）。
-/// [M2-a2] 不再按外部传入的滚动偏移做手动视口裁剪：M1 的 contentMinX preference
-/// 在真机滚动/跟随下不可靠（曾恒为 0），会导致滚到后续小节时块被错误跳过绘制。
-/// 音符量级（单遍/数遍 Repeat）全量提交给 Canvas，由外层 ScrollView 做系统裁剪。
-struct PianoRollCanvasView: View {
+/// 卷帘【静态层】：网格、和弦标记、音符基础块。
+///
+/// [M3-b1b] 从原 `PianoRollCanvasView` 拆出：播放头与活动高亮移到
+/// `PianoRollPlayheadLayer`（显示帧叶子）。本层输入仅时间轴/布局/轨道可见性，
+/// 三者不变时经 `.equatable()` 跳过 body 与 Canvas 重绘，避免播放头每帧重画
+/// 网格文本与全部音符 Path。
+/// [M2-a2] 不做手动视口裁剪：音符全量提交，由外层 ScrollView 系统裁剪。
+struct PianoRollStaticCanvas: View, Equatable {
     let timeline: PianoRollTimeline
     let layout: PianoRollLayout
     let visibleTracks: Set<PianoRollTrack>
-    let playheadSlot: Double
-    let activeSoloID: String?
-    let activeBackingIDs: Set<String>
-
-    private let beatSlot = 120.0
 
     var body: some View {
         Canvas { context, _ in
             drawGrid(context: &context)
             drawChords(context: &context)
             drawNotes(context: &context)
-            drawPlayhead(context: &context)
         }
         .frame(width: layout.contentWidth,
                height: layout.chordHeight + layout.plotHeight)
@@ -55,7 +52,7 @@ struct PianoRollCanvasView: View {
                 context.fill(Path(rect), with: .color(Color.primary.opacity(0.035)))
             }
             // [M2-a F1] 显示全局小节号（含起播 startIndex）。
-            // 注意：ScrollView 锚点 id 仍用相对 bar（roll-bar-\(bar)），勿把显示编号当数组下标。
+            // ScrollView 锚点 id 仍用相对 bar（roll-bar-\(bar)），勿把显示编号当数组下标。
             let label = Text("\(timeline.startIndex + bar + 1)")
                 .font(.system(size: 8, weight: .medium, design: .rounded))
                 .foregroundColor(.secondary.opacity(0.7))
@@ -81,7 +78,7 @@ struct PianoRollCanvasView: View {
         }
     }
 
-    // MARK: 音符块
+    // MARK: 音符基础块（活动高亮由动态层叠加）
 
     private func drawNotes(context: inout GraphicsContext) {
         let blockH = layout.blockHeight()
@@ -95,39 +92,11 @@ struct PianoRollCanvasView: View {
             let y = layout.y(midi: note.midi)
             let rect = CGRect(x: x, y: y - blockH / 2, width: w, height: blockH)
 
-            let isActive: Bool
-            switch note.track {
-            case .solo:
-                isActive = (note.id == activeSoloID)
-            case .piano, .bass:
-                isActive = activeBackingIDs.contains(note.id)
-            }
-
             let base = color(for: note.track)
-            let fill = isActive ? base : base.opacity(note.track == .solo ? 0.92 : 0.72)
+            let fill = base.opacity(note.track == .solo ? 0.92 : 0.72)
             let radius = min(3, blockH / 2)
             context.fill(Path(roundedRect: rect, cornerRadius: radius), with: .color(fill))
-
-            if isActive {
-                context.stroke(
-                    Path(roundedRect: rect, cornerRadius: radius),
-                    with: .color(Color.white.opacity(0.9)),
-                    lineWidth: 1.2
-                )
-            }
         }
-    }
-
-    private func drawPlayhead(context: inout GraphicsContext) {
-        let x = layout.x(slot: playheadSlot)
-        guard x >= 0, x <= layout.contentWidth else { return }
-        var line = Path()
-        line.move(to: CGPoint(x: x, y: 0))
-        line.addLine(to: CGPoint(x: x, y: layout.chordHeight + layout.plotHeight))
-        context.stroke(line, with: .color(Color.red.opacity(0.85)), lineWidth: 1.5)
-
-        let head = CGRect(x: x - 4, y: 0, width: 8, height: 8)
-        context.fill(Path(roundedRect: head, cornerRadius: 2), with: .color(.red))
     }
 
     private func color(for track: PianoRollTrack) -> Color {
@@ -137,10 +106,12 @@ struct PianoRollCanvasView: View {
         case .bass: return Color(red: 0.20, green: 0.70, blue: 0.45)
         }
     }
+
+    private let beatSlot = 120.0
 }
 
-/// 左侧固定键盘（与主区共用 y 映射）。
-struct PianoRollKeyboardView: View {
+/// 左侧固定键盘（与主区共用 y 映射）。仅依赖 layout，可比较跳过重复绘制。
+struct PianoRollKeyboardView: View, Equatable {
     let layout: PianoRollLayout
 
     var body: some View {

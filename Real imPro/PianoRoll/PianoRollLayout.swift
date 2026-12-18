@@ -1,7 +1,8 @@
 import CoreGraphics
 
 /// 卷帘坐标换算。slot 域：1 拍 = 120 slots；x 随拍宽缩放，y 按可见音域自适应。
-struct PianoRollLayout {
+/// [M3-b1b] 存储字段全为 CGFloat/Int，合成 Equatable 供静态层 `.equatable()` 跳过重复绘制。
+struct PianoRollLayout: Equatable {
     let plotWidth: CGFloat
     let plotHeight: CGFloat
     let chordHeight: CGFloat = 18
