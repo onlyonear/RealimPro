@@ -4501,6 +4501,29 @@ struct PadRootView: View {
                                   source: ChordFollowDescriptor.Source) {
         guard let s = selectedSong else { return }
         let barSlots = ChordFollowTimeline.slotsPerMeasure(timeSignature: s.timeSignature) ?? 480
+        // [C6b] 仅“整曲等长线性重复 + 0 起播 + normalRepeat + 曲式已物化”授权周期折叠；
+        // 非 0 起播/ending/未展开反复导航/数量不符一律 nil，Gate 维持保守多遍降级。
+        let loop = ChordRepeatMapper.makeLoop(
+            passes: passes,
+            startMeasure: start,
+            source: source,
+            playedMeasureCount: playedCount,
+            chartMeasureCount: s.measures.count,
+            barSlots: barSlots,
+            repeatsNotExpanded: s.repeatsNotExpanded,
+            navigationNotExpanded: s.navigationNotExpanded
+        )
+        #if DEBUG
+        if let loop {
+            print("[C2Follow] loop-allow passes=\(loop.passes) measures=\(loop.loopMeasures) " +
+                  "slots=\(loop.loopSlots) source=\(source.rawValue) start=\(start)")
+        } else if passes > 1 {
+            print("[C2Follow] loop-deny source=\(source.rawValue) start=\(start) " +
+                  "played=\(playedCount) expected=\(passes * s.measures.count) passes=\(passes) " +
+                  "repeatsExpanded=\(!s.repeatsNotExpanded) " +
+                  "navigationExpanded=\(!s.navigationNotExpanded)")
+        }
+        #endif
         let sessionID = JazzMidiPlayer.shared.playbackClockSnapshot().sessionID
         chordFollow.latch(ChordFollowDescriptor(
             songID: s.id,
@@ -4511,7 +4534,8 @@ struct PadRootView: View {
             repeatPasses: passes,
             isTrading: tradingCoordinator.isRunning,
             barSlots: barSlots,
-            source: source
+            source: source,
+            loop: loop
         ))
         chordFollow.setTransport(playing: true, paused: false)
         // [C2a-r1] 播放发生在 chord 页时幂等兜底启动轮询，覆盖 onAppear/configure 时序边界；

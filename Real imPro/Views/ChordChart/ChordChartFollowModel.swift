@@ -63,6 +63,8 @@ final class ChordChartFollowModel: ObservableObject {
     private var userScrollSuspended = false
     /// 本次会话是否已完成首次定位（首次无动画）。
     private var didInitialScroll = false
+    /// [C6b] 最近一次 follow tick 所在遍次（0-based）；遍次递增触发无动画回顶。新 latch/切歌复位。
+    private var lastLoopPassIndex: Int?
 
     private var timer: Timer?
     private var lastLoggedReason: ChordFollowReason?
@@ -118,12 +120,14 @@ final class ChordChartFollowModel: ObservableObject {
         self.descriptor = descriptor
         self.userScrollSuspended = false
         self.didInitialScroll = false
+        self.lastLoopPassIndex = nil
         self.didLogMissingDescriptor = false
         self.lastLoggedSession = descriptor.sessionID
         log("latch source=\(descriptor.source.rawValue) session=\(descriptor.sessionID) " +
             "start=\(descriptor.startMeasure) played=\(descriptor.playedMeasureCount) " +
             "chart=\(descriptor.chartMeasureCount) passes=\(descriptor.repeatPasses) " +
-            "trading=\(descriptor.isTrading) bar=\(descriptor.barSlots)")
+            "trading=\(descriptor.isTrading) bar=\(descriptor.barSlots) " +
+            "loop=\(descriptor.loop.map { "\($0.passes)x\($0.loopMeasures)m/\($0.loopSlots)s" } ?? "-")")
         evaluateStaticReasonLog()
     }
 
@@ -242,6 +246,8 @@ final class ChordChartFollowModel: ObservableObject {
         ChordTradingProbe.reset()
         userScrollSuspended = false
         didInitialScroll = false
+        // [C6b] 多遍遍次/回顶状态随切歌复位，避免下一首歌首遍被误判为 wrap。
+        lastLoopPassIndex = nil
         highlightMeasureID = nil
         highlightChordIndex = nil
         scrollTargetMeasureID = nil
@@ -307,8 +313,23 @@ final class ChordChartFollowModel: ObservableObject {
         guard let timeline = build.timeline else { return }
 
         let snap = JazzMidiPlayer.shared.playbackClockSnapshot()
+
+        // [C6b] 精确整曲多遍：把单调累计的全局 slot 折叠回单遍相位；末遍超调由 mapper
+        // clamp 在末遍尾部，不提前回绕/发 stopped（停止仍由传输态与结束回调权威处理）。
+        var clockSlot = snap.slot
+        var loopPhase: ChordRepeatPhase?
+        if let loop = d.loop,
+           ChordRepeatMapper.isValidLoop(loop, descriptor: d, timeline: timeline) {
+            let phase = ChordRepeatMapper.phase(
+                globalSlot: snap.slot,
+                loopSlots: loop.loopSlots,
+                passes: loop.passes)
+            loopPhase = phase
+            clockSlot = phase.timelineSlot
+        }
+
         let decision = ChordFollowClock.decide(
-            slot: snap.slot,
+            slot: clockSlot,
             hasAnchor: snap.hasAnchor,
             clockPaused: snap.paused,
             boundSessionID: d.sessionID,
@@ -327,7 +348,15 @@ final class ChordChartFollowModel: ObservableObject {
         case .stopped:
             clearHighlight()
         case .follow(let p):
-            apply(p)
+            var wrap = false
+            if let phase = loopPhase {
+                wrap = ChordRepeatMapper.isPassWrap(
+                    previousPass: lastLoopPassIndex,
+                    currentPass: phase.passIndex)
+                // 仅在真正发布 follow 位置时推进遍次，暂停/停止帧不制造跨遍回顶。
+                lastLoopPassIndex = phase.passIndex
+            }
+            apply(p, immediateScroll: wrap)
         }
     }
 
@@ -423,7 +452,7 @@ final class ChordChartFollowModel: ObservableObject {
         }
     }
 
-    private func apply(_ p: ChordFollowPosition) {
+    private func apply(_ p: ChordFollowPosition, immediateScroll: Bool = false) {
         if highlightMeasureID != p.highlightMeasureID {
             highlightMeasureID = p.highlightMeasureID
         }
@@ -438,7 +467,8 @@ final class ChordChartFollowModel: ObservableObject {
             let first = !didInitialScroll
             didInitialScroll = true
             if !userScrollSuspended {
-                scrollAnimated = !first
+                // [C6b] 遍间回顶（immediateScroll）与首次定位一样禁用动画，避免末行→首行长反向滚动。
+                scrollAnimated = !first && !immediateScroll
                 scrollToken &+= 1
             }
         }

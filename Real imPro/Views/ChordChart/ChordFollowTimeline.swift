@@ -54,6 +54,117 @@ struct ChordFollowDescriptor: Equatable {
     var isTrading: Bool
     var barSlots: Int
     var source: Source
+    /// [C6b] 经 Pad 构造 + Gate 交叉校验的“整曲等长线性重复”布局；nil 时走 C2a 保守多遍门。
+    var loop: ChordFollowLoop? = nil
+}
+
+// MARK: - C6b 多遍重复周期映射（纯函数）
+
+/// 精确整曲循环布局：播放数组为同一完整 chart 网格的 `passes` 次线性复制。
+struct ChordFollowLoop: Equatable {
+    let passes: Int
+    let loopMeasures: Int
+    /// 单遍整小节网格总 slot（== timeline.totalSlots）。
+    let loopSlots: Int
+}
+
+/// 单调累计播放 slot 在多遍周期中的相位。
+enum ChordRepeatPhase: Equatable {
+    /// 仍在某一遍内：passIndex 为 0-based 遍次，localSlot 为折回单遍的 slot。
+    case within(passIndex: Int, localSlot: Double)
+    /// 已到/超过总周期（曲终停止回调到达前的尾部超调）：clamp 在末遍尾部，不回绕到第 0 遍。
+    case finished(passIndex: Int, endSlot: Double)
+
+    var passIndex: Int {
+        switch self {
+        case .within(let passIndex, _), .finished(let passIndex, _):
+            return passIndex
+        }
+    }
+
+    /// 传给单遍 `ChordFollowTimeline.position(forSlot:)` 的 slot。
+    var timelineSlot: Double {
+        switch self {
+        case .within(_, let localSlot):
+            return localSlot
+        case .finished(_, let endSlot):
+            return endSlot
+        }
+    }
+}
+
+enum ChordRepeatMapper {
+
+    /// Pad 侧授权构造：只有播放数组确为同一完整 chart 线性复制 N 遍、且曲式已物化时才成立。
+    /// 内部反复/导航未展开（D.S./Coda/房子）时，即使小节数恰好相等也不授权。
+    static func makeLoop(
+        passes: Int,
+        startMeasure: Int,
+        source: ChordFollowDescriptor.Source,
+        playedMeasureCount: Int,
+        chartMeasureCount: Int,
+        barSlots: Int,
+        repeatsNotExpanded: Bool,
+        navigationNotExpanded: Bool
+    ) -> ChordFollowLoop? {
+        guard source == .normalRepeat,
+              startMeasure == 0,
+              passes >= 2,
+              chartMeasureCount > 0,
+              barSlots > 0,
+              playedMeasureCount == passes * chartMeasureCount,
+              !repeatsNotExpanded,
+              !navigationNotExpanded else {
+            return nil
+        }
+        return ChordFollowLoop(
+            passes: passes,
+            loopMeasures: chartMeasureCount,
+            loopSlots: chartMeasureCount * barSlots)
+    }
+
+    /// Gate 侧交叉校验：不信任单一来源，descriptor.loop 必须与会话入参、已构建 timeline 完全一致。
+    static func isValidLoop(
+        _ loop: ChordFollowLoop?,
+        descriptor d: ChordFollowDescriptor,
+        timeline: ChordFollowTimeline
+    ) -> Bool {
+        guard let loop else { return false }
+        return loop.passes >= 2
+            && loop.passes == d.repeatPasses
+            && d.source == .normalRepeat
+            && d.startMeasure == 0
+            && loop.loopMeasures == d.chartMeasureCount
+            && loop.loopMeasures == timeline.measureCount
+            && loop.loopSlots == timeline.totalSlots
+            && d.playedMeasureCount == loop.passes * loop.loopMeasures
+            && d.barSlots == timeline.barSlots
+    }
+
+    /// 把播放器单调累计的全局 slot 折叠为多遍相位。
+    /// - 精确落在遍边界 `k*loopSlots`（k<N）时返回第 k 遍 local=0；
+    /// - `globalSlot >= N*loopSlots`（含 `N*loopSlots` 与 `+ε`）返回 `.finished` 末遍尾部，不回绕。
+    static func phase(globalSlot rawSlot: Double,
+                      loopSlots: Int,
+                      passes: Int) -> ChordRepeatPhase {
+        let passCount = max(1, passes)
+        let period = max(1, loopSlots)
+        let totalSlots = Double(passCount * period)
+        let slot = max(0.0, rawSlot.isFinite ? rawSlot : 0.0)
+
+        if slot >= totalSlots {
+            return .finished(passIndex: passCount - 1, endSlot: Double(period))
+        }
+        let passIndex = min(passCount - 1, Int(slot / Double(period)))
+        let localSlot = slot.truncatingRemainder(dividingBy: Double(period))
+        return .within(passIndex: passIndex, localSlot: localSlot)
+    }
+
+    /// 遍次显式递增即“回顶”，本次滚动应禁用动画；首帧（previous=nil）由首次定位通道处理。
+    static func isPassWrap(previousPass: Int?, currentPass: Int) -> Bool {
+        guard let previousPass else { return false }
+        return currentPass > previousPass
+    }
 }
 
 // MARK: - 相位（仅诊断 / harness；不直接驱动高亮 UI）
@@ -339,8 +450,13 @@ enum ChordFollowGate {
 
         if d.isTrading { return .tradingSession }
         if d.startMeasure != 0 { return .nonZeroStartMeasure }
-        if d.repeatPasses > 1 { return .repeatedPlayback }
-        if d.playedMeasureCount != d.chartMeasureCount {
+
+        // [C6b] 仅当 loop 与会话/timeline 精确一致时，才把“物理复制多遍 + 播放数大于谱面”
+        // 视为可周期折叠；无效/不支持的多遍布局继续走下面的 C2a 保守门。
+        let loopValid = ChordRepeatMapper.isValidLoop(d.loop, descriptor: d, timeline: timeline)
+
+        if d.repeatPasses > 1 && !loopValid { return .repeatedPlayback }
+        if d.playedMeasureCount != d.chartMeasureCount && !loopValid {
             return d.playedMeasureCount > d.chartMeasureCount
                 ? .repeatedPlayback
                 : .timelineMismatch
